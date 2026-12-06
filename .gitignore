@@ -1,0 +1,13 @@
+# avatar data never goes in this repo
+*.vrm
+*.fbx
+*.unitypackage
+*.png
+*.jpg
+*.psd
+*.tga
+*.mp4
+Library/
+Temp/
+obj/
+bin/

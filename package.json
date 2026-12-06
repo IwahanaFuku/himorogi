@@ -1,0 +1,8 @@
+{
+  "name": "jp.iwahana.vrm-convert",
+  "version": "0.0.1",
+  "displayName": "VRM Convert",
+  "description": "Rules and tools to convert avatars to VRM: lilToon to MToon, PhysBone to SpringBone. No avatar data in this package.",
+  "unity": "2022.3",
+  "author": { "name": "IwahanaFuku" }
+}
