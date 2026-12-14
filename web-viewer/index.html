@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Himorogi Web Viewer Spike — 3-Point Integration Proof</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.min.js",
+        "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.min.js",
+        "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.min.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.min.js",
+        "@pixiv/three-vrm/nodes": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/nodes/index.module.js",
+        "mmd-parser": "https://cdn.jsdelivr.net/npm/mmd-parser@1.1.4/build/mmdparser.module.mjs",
+        "@takahirox/three-mmd": "https://cdn.jsdelivr.net/npm/@takahirox/three-mmd@0.1.4/dist/index.js",
+        "@takahirox/three-mmd/": "https://cdn.jsdelivr.net/npm/@takahirox/three-mmd@0.1.4/dist/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-title">
+      <h1>Himorogi Web Viewer Spike</h1>
+      <span class="subtitle">統合実証（three-vrm / Pyodide Worker / three-mmd）</span>
+    </div>
+    <div class="runtime-badges">
+      <span id="badge-three" class="badge">three r...</span>
+      <span id="badge-renderer" class="badge">WebGPURenderer init...</span>
+      <span id="badge-startup" class="badge">startup: ...</span>
+      <span id="badge-loadsize" class="badge">initial load: ...</span>
+      <button id="btn-toggle-webgl" type="button">WebGL2 強制で再読込</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="viewport-pane" aria-label="3D Viewport">
+      <div class="viewport-toolbar">
+        <div class="toolbar-group">
+          <span class="toolbar-label">SpringBone</span>
+          <label class="toggle">
+            <input id="chk-sway" type="checkbox" checked />
+            自動揺れモーション
+          </label>
+          <button id="btn-impulse" type="button">ひと揺らし</button>
+        </div>
+        <div class="toolbar-group">
+          <button id="btn-reset-cam" type="button">カメラリセット</button>
+        </div>
+      </div>
+      <div id="canvas-host">
+        <div id="viewport-overlay" class="viewport-overlay">初期化中...</div>
+      </div>
+    </section>
+
+    <aside class="side-pane">
+      <!-- Proof 1 -->
+      <section class="card" id="card-vrm">
+        <div class="card-header">
+          <h2>1. three-vrm 表示（VRM 1.0 &amp; 0.x + SpringBone）</h2>
+          <span class="badge">three r186 + WebGPURenderer</span>
+        </div>
+        <p class="card-desc">
+          <code>@pixiv/three-vrm@3.6.1</code> と <code>MToonNodeMaterial</code> で VRM 1.0 / 0.x を表示し、SpringBone の揺れを確認します。
+        </p>
+        <div class="btn-row">
+          <button id="btn-load-vrm1" class="primary" type="button">VRM 1.0 (Seed-san)</button>
+          <button id="btn-load-vrm0" class="primary" type="button">VRM 0.x (AliciaSolid)</button>
+          <label class="file-btn">
+            ローカル .vrm を開く
+            <input id="input-vrm-file" type="file" accept=".vrm,.glb" />
+          </label>
+        </div>
+        <div id="vrm-status" class="status-line">待機中（ボタンを押して VRM 1.0 / 0.x を読み込んでください）</div>
+      </section>
+
+      <!-- Proof 2 -->
+      <section class="card" id="card-pyodide">
+        <div class="card-header">
+          <h2>2. Pyodide Worker + Himorogi コア実行</h2>
+          <span class="badge">convert_springbone (仮想FS受渡)</span>
+        </div>
+        <p class="card-desc">
+          Web Worker 上で <code>Pyodide 314.0.8</code> を遅延起動し、<code>vrm-convert-trial</code> の <code>convert_springbone.py</code> を使って glTF JSON の揺れもの分類を実行します。
+        </p>
+        <div class="btn-row">
+          <button id="btn-run-sample-py" class="primary" type="button">サンプル glTF JSON で分類実行</button>
+          <label class="file-btn">
+            ローカル glTF JSON を分類
+            <input id="input-gltf-file" type="file" accept=".json,.gltf" />
+          </label>
+        </div>
+        <div id="py-status" class="status-line">待機中（Pyodide は未起動：初回実行時に CDN から読み込みます）</div>
+        <div id="py-result-wrap"></div>
+      </section>
+
+      <!-- Proof 3 -->
+      <section class="card" id="card-mmd">
+        <div class="card-header">
+          <h2>3. three-mmd 表示（PMX・物理OFF・隔離モジュール）</h2>
+          <span class="badge">@takahirox/three-mmd@0.1.4</span>
+        </div>
+        <p class="card-desc">
+          <code>three-vrm</code> と同一の <code>three@0.186.0</code> / <code>WebGPURenderer</code> 上で <code>MMDLoader</code>（物理OFF）を実行します。エラー時は VRM / Pyodide に影響せず隔離表示します。
+        </p>
+        <div class="btn-row">
+          <button id="btn-load-pmx-sample" class="primary" type="button">PMX サンプル表示 (Gene_light)</button>
+          <label class="file-btn">
+            ローカル PMX フォルダを開く
+            <input id="input-pmx-dir" type="file" webkitdirectory multiple />
+          </label>
+        </div>
+        <div id="pmx-status" class="status-line">待機中（three-mmd は押下時に動的 import されます）</div>
+      </section>
+
+      <!-- License & Attribution -->
+      <section class="card" id="card-credits">
+        <div class="card-header">
+          <h2>サンプルモデル出所・ライセンス</h2>
+        </div>
+        <ul class="credits">
+          <li>
+            <strong>Seed-san (VRM 1.0)</strong>:
+            <a href="https://github.com/vrm-c/vrm-specification/blob/master/samples/Seed-san/vrm/Seed-san.vrm" target="_blank" rel="noopener">vrm-c/vrm-specification</a> —
+            VRM Public License 1.0 (VirtualCast, Inc.)
+          </li>
+          <li>
+            <strong>AliciaSolid (VRM 0.51)</strong>:
+            <a href="https://github.com/vrm-c/UniVRM/blob/master/Tests/Models/Alicia_vrm-0.51/AliciaSolid_vrm-0.51.vrm" target="_blank" rel="noopener">vrm-c/UniVRM</a> —
+            ニコニ立体ちゃんライセンス (DWANGO Co., Ltd.)
+          </li>
+          <li>
+            <strong>CG-CA Gene Light (PMX)</strong>:
+            <a href="https://github.com/mmdagent-ex/gene" target="_blank" rel="noopener">mmdagent-ex/gene</a> —
+            CC-BY 4.0: CG-CA Gene (c) 2023 by Nagoya Institute of Technology, Moonshot R&amp;D Goal 1 Avatar Symbiotic Society
+          </li>
+          <li>
+            <strong>sample_avatar.gltf.json</strong>:
+            本試作で作成した合成 glTF 2.0 / VRM 1.0 スケルトン JSON（再配布可・外部権利なし）
+          </li>
+        </ul>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
