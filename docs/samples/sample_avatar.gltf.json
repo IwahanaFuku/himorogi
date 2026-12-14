@@ -1,0 +1,121 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "Himorogi Web Viewer Spike Synthetic Sample"
+  },
+  "extensionsUsed": [
+    "VRMC_vrm"
+  ],
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "SampleAvatarScene",
+      "nodes": [0]
+    }
+  ],
+  "nodes": [
+    { "name": "Hips", "translation": [0.0, 0.90, 0.0], "children": [1, 13, 16, 27, 30, 38, 45] },
+    { "name": "Spine", "translation": [0.0, 0.15, 0.0], "children": [2] },
+    { "name": "Chest", "translation": [0.0, 0.20, 0.0], "children": [3, 7, 10, 34, 42] },
+    { "name": "Neck", "translation": [0.0, 0.15, 0.0], "children": [4] },
+    { "name": "Head", "translation": [0.0, 0.10, 0.0], "children": [5, 6, 19, 22] },
+    { "name": "LeftEye", "translation": [0.03, 0.05, 0.08] },
+    { "name": "RightEye", "translation": [-0.03, 0.05, 0.08] },
+    { "name": "LeftUpperArm", "translation": [0.15, 0.08, 0.0], "children": [8] },
+    { "name": "LeftLowerArm", "translation": [0.25, 0.0, 0.0], "children": [9, 48, 54] },
+    { "name": "LeftHand", "translation": [0.22, 0.0, 0.0], "children": [51] },
+    { "name": "RightUpperArm", "translation": [-0.15, 0.08, 0.0], "children": [11] },
+    { "name": "RightLowerArm", "translation": [-0.25, 0.0, 0.0], "children": [12] },
+    { "name": "RightHand", "translation": [-0.22, 0.0, 0.0] },
+    { "name": "LeftUpperLeg", "translation": [0.10, -0.05, 0.0], "children": [14] },
+    { "name": "LeftLowerLeg", "translation": [0.0, -0.40, 0.0], "children": [15] },
+    { "name": "LeftFoot", "translation": [0.0, -0.40, 0.0] },
+    { "name": "RightUpperLeg", "translation": [-0.10, -0.05, 0.0], "children": [17] },
+    { "name": "RightLowerLeg", "translation": [0.0, -0.40, 0.0], "children": [18] },
+    { "name": "RightFoot", "translation": [0.0, -0.40, 0.0] },
+
+    { "name": "Hair_Front_01", "translation": [0.0, 0.08, 0.09], "children": [20] },
+    { "name": "Hair_Front_02", "translation": [0.0, -0.07, 0.0], "children": [21] },
+    { "name": "Hair_Front_03", "translation": [0.0, -0.07, 0.0] },
+
+    { "name": "Hair_Back_01", "translation": [0.0, 0.05, -0.09], "children": [23] },
+    { "name": "Hair_Back_02", "translation": [0.0, -0.15, 0.0], "children": [24] },
+    { "name": "Hair_Back_03", "translation": [0.0, -0.15, 0.0], "children": [25] },
+    { "name": "Hair_Back_04", "translation": [0.0, -0.15, 0.0], "children": [26] },
+    { "name": "Hair_Back_05", "translation": [0.0, -0.15, 0.0] },
+
+    { "name": "Skirt_F_01", "translation": [0.0, -0.05, 0.11], "children": [28] },
+    { "name": "Skirt_F_02", "translation": [0.0, -0.15, 0.02], "children": [29] },
+    { "name": "Skirt_F_03", "translation": [0.0, -0.15, 0.02] },
+
+    { "name": "Skirt_B_01", "translation": [0.0, -0.05, -0.11], "children": [31] },
+    { "name": "Skirt_B_02", "translation": [0.0, -0.16, -0.02], "children": [32] },
+    { "name": "Skirt_B_03", "translation": [0.0, -0.16, -0.02], "children": [33] },
+    { "name": "Skirt_B_04", "translation": [0.0, -0.16, -0.02] },
+
+    { "name": "Cape_Back_01", "translation": [0.0, 0.12, -0.12], "children": [35] },
+    { "name": "Cape_Back_02", "translation": [0.0, -0.20, -0.03], "children": [36] },
+    { "name": "Cape_Back_03", "translation": [0.0, -0.20, -0.03], "children": [37] },
+    { "name": "Cape_Back_04", "translation": [0.0, -0.20, -0.03] },
+
+    { "name": "Tail_01", "translation": [0.0, -0.02, -0.13], "children": [39] },
+    { "name": "Tail_02", "translation": [0.0, -0.08, -0.12], "children": [40] },
+    { "name": "Tail_03", "translation": [0.0, -0.08, -0.12], "children": [41] },
+    { "name": "Tail_04", "translation": [0.0, -0.06, -0.12] },
+
+    { "name": "Ribbon_Chest_01", "translation": [0.0, 0.05, 0.12], "children": [43] },
+    { "name": "Ribbon_Chest_02", "translation": [0.0, -0.09, 0.01], "children": [44] },
+    { "name": "Ribbon_Chest_03", "translation": [0.0, -0.09, 0.01] },
+
+    { "name": "Accessory_Charm_01", "translation": [0.13, -0.02, 0.05], "children": [46] },
+    { "name": "Accessory_Charm_02", "translation": [0.0, -0.06, 0.0], "children": [47] },
+    { "name": "Accessory_Charm_03", "translation": [0.0, -0.06, 0.0] },
+
+    { "name": "Sleeve_L_01", "translation": [0.10, -0.04, 0.0], "children": [49] },
+    { "name": "Sleeve_L_02", "translation": [0.0, -0.12, 0.0], "children": [50] },
+    { "name": "Sleeve_L_03", "translation": [0.0, -0.12, 0.0] },
+
+    { "name": "LeftIndexProximal", "translation": [0.04, 0.0, 0.0], "children": [52] },
+    { "name": "LeftIndexIntermediate", "translation": [0.03, 0.0, 0.0], "children": [53] },
+    { "name": "LeftIndexDistal", "translation": [0.02, 0.0, 0.0] },
+
+    { "name": "LeftLowerArm_Twist_01", "translation": [0.08, 0.0, 0.0], "children": [55] },
+    { "name": "LeftLowerArm_Twist_02", "translation": [0.08, 0.0, 0.0] }
+  ],
+  "extensions": {
+    "VRMC_vrm": {
+      "specVersion": "1.0",
+      "meta": {
+        "name": "HimorogiSyntheticSample",
+        "authors": ["Himorogi Spike"],
+        "licenseUrl": "https://vrm.dev/licenses/1.0/"
+      },
+      "humanoid": {
+        "humanBones": {
+          "hips": { "node": 0 },
+          "spine": { "node": 1 },
+          "chest": { "node": 2 },
+          "neck": { "node": 3 },
+          "head": { "node": 4 },
+          "leftEye": { "node": 5 },
+          "rightEye": { "node": 6 },
+          "leftUpperArm": { "node": 7 },
+          "leftLowerArm": { "node": 8 },
+          "leftHand": { "node": 9 },
+          "rightUpperArm": { "node": 10 },
+          "rightLowerArm": { "node": 11 },
+          "rightHand": { "node": 12 },
+          "leftUpperLeg": { "node": 13 },
+          "leftLowerLeg": { "node": 14 },
+          "leftFoot": { "node": 15 },
+          "rightUpperLeg": { "node": 16 },
+          "rightLowerLeg": { "node": 17 },
+          "rightFoot": { "node": 18 },
+          "leftIndexProximal": { "node": 51 },
+          "leftIndexIntermediate": { "node": 52 },
+          "leftIndexDistal": { "node": 53 }
+        }
+      }
+    }
+  }
+}
