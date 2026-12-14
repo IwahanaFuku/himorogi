@@ -1,0 +1,46 @@
+name: Deploy web viewer to Pages
+
+# web-viewer/ が更新されたら docs/ へ同期し、GitHub Pages（main /docs 配信）へ反映する。
+# Pages の配信元は従来どおりブランチ方式（main の /docs）。このワークフローは
+# 「ソース（web-viewer/）→ 配信（docs/）」の同期だけを担う。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web-viewer/**"
+      - ".github/workflows/deploy-viewer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-viewer
+  cancel-in-progress: false
+
+jobs:
+  sync-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Sync web-viewer/ to docs/
+        run: |
+          mkdir -p docs
+          rsync -a --delete web-viewer/ docs/
+          # .nojekyll は配信に必須（Jekyll を通さない）
+          touch docs/.nojekyll
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if git diff --cached --quiet; then
+            echo "No changes to deploy."
+          else
+            git commit -m "Deploy web viewer to Pages (sync web-viewer/ to docs/)"
+            git push
+          fi
