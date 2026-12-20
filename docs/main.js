@@ -1050,6 +1050,11 @@ async function bootstrap() {
     getActivePackage: () => activePackage,
     getLastAfterModel: () => lastAfterModel,
     getLastPmxGate: () => lastPmxGate,
+    getLastConversion: () => lastConversion,
+    getPresetName: () => (el.selectPreset ? el.selectPreset.value || 'default' : 'default'),
+    getLastLintResult: () => (phase2 ? phase2.getLastLintResult() : null),
+    getLastBatchResult: () => (phase2 ? phase2.getLastBatchResult() : null),
+    ensureConvertedAfterModel: () => runConversion(),
   });
   wireEvents();
   updateConvertButtonState();

@@ -33,6 +33,7 @@ import {
   ViewportVideoRecorder,
 } from './media-exporter.js';
 import { escapeHtml, formatBytes } from './report-renderer.js';
+import { initPromoController } from './promo-controller.js';
 
 function triggerDownload(blob, fileName) {
   const url = URL.createObjectURL(blob);
@@ -816,6 +817,10 @@ export function initPhase5Controller(ctx) {
 
   function startVideoRecording() {
     if (videoRecorder.isRecording()) return;
+    if (promo && promo.isRunning()) {
+      setStatus(el.vidStatus, '売り動画モードが実行中です。先にキャンセルまたは完了を待ってください。', 'warn');
+      return;
+    }
     const target = el.vidTarget?.value || 'left';
     const format = el.vidFormat?.value || 'auto';
     const presetId = el.vidPreset?.value || '720p';
@@ -1105,6 +1110,11 @@ export function initPhase5Controller(ctx) {
     if (lastVideoResult) triggerDownload(lastVideoResult.blob, lastVideoResult.fileName);
   });
 
+  const promo = initPromoController({
+    ...ctx,
+    isManualVideoRecording: () => videoRecorder.isRecording(),
+  });
+
   syncLightingControlsFromPane(comparison.leftPane);
   renderLightingProfileBar();
   syncShotResolutionFromPreset();
@@ -1119,6 +1129,7 @@ export function initPhase5Controller(ctx) {
       refreshMaterialInspector({ autoSelectPane: paneSide === 'right' || paneSide === 'both' });
       refreshMetadataPanel();
       renderDiagnosticsSummary(comparison.getDiagnosticsSnapshot());
+      promo.onModelsChanged();
     },
     onPmxGateChanged() {
       refreshMetadataPanel();
@@ -1128,6 +1139,7 @@ export function initPhase5Controller(ctx) {
       refreshMaterialInspector({ autoSelectPane: false });
       refreshMetadataPanel();
       renderDiagnosticsSummary(comparison.getDiagnosticsSnapshot());
+      promo.onTabActivated();
     },
   };
 }
