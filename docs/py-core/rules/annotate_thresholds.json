@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "description": "Default thresholds and margins for VRM auto-annotation (VRMC_vrm firstPerson meshAnnotations and VRMC_springBone body colliders). Tune per avatar style without modifying source code.",
+  "first_person": {
+    "head_dominance_third_person_min": 0.70,
+    "head_dominance_both_max": 0.30,
+    "threshold_margin": 0.05,
+    "weight_epsilon": 1e-6,
+    "include_head_descendants": true,
+    "first_person_only_name_patterns": [
+      "firstpersononly",
+      "first_person_only",
+      "fp_only",
+      "fponly",
+      "1stpersononly"
+    ],
+    "basis": "Meshes with head-subtree weight dominance >= 0.75 (0.70 + 0.05 margin) obstruct first-person VR cameras and are annotated thirdPersonOnly. Meshes <= 0.25 (0.30 - 0.05 margin) belong to body/clothing and are annotated both (or firstPersonOnly when explicitly named as a first-person-only mesh). Dominance within +/-0.05 of either threshold or in the mixed middle zone (0.25..0.75) is left unannotated as needs_confirmation."
+  },
+  "colliders": {
+    "min_bone_weight": 0.25,
+    "min_vertex_count": 3,
+    "axial_min_ratio": -0.15,
+    "axial_max_ratio": 1.15,
+    "capsule_end_inset_ratio": 0.0,
+    "min_segment_length_m": 0.01,
+    "min_radius_m": 0.015,
+    "max_radius_m": 0.35,
+    "create_collider_groups": true,
+    "parts": {
+      "arm": {
+        "radius_percentile": 0.85,
+        "radius_margin_ratio": 0.05,
+        "radius_padding_m": 0.002,
+        "fallback_radius_length_ratio": 0.18,
+        "min_radius_m": 0.02,
+        "max_radius_m": 0.14,
+        "basis": "85th-percentile radial distance ignores loose cuff/sleeve outliers while enclosing cylindrical limb geometry; +5% + 2mm margin prevents hair/cloth SpringBone clipping into upper and lower arms."
+      },
+      "leg": {
+        "radius_percentile": 0.85,
+        "radius_margin_ratio": 0.05,
+        "radius_padding_m": 0.003,
+        "fallback_radius_length_ratio": 0.20,
+        "min_radius_m": 0.025,
+        "max_radius_m": 0.18,
+        "basis": "85th-percentile radial distance with +5% + 3mm margin covers thighs and shins without over-expanding around skirt/hem fringes."
+      },
+      "torso": {
+        "radius_percentile": 0.80,
+        "radius_margin_ratio": 0.05,
+        "radius_padding_m": 0.004,
+        "fallback_radius_length_ratio": 0.55,
+        "min_radius_m": 0.05,
+        "max_radius_m": 0.28,
+        "basis": "80th-percentile radial distance balances elliptical chest/pelvis cross-sections (wider in X than Z); +5% + 4mm margin prevents back-hair and scarf penetration."
+      }
+    },
+    "basis": "Per-region collider radius percentiles, safety margins, and clamp bounds calibrated for human-scale VRM avatars (height ~1.4-1.8m). All applied values are echoed in the generation basis report."
+  }
+}

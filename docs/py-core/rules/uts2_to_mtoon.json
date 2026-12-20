@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "source_shader": "UTS2",
+  "target_shader": "MToon",
+  "target_spec": "VRMC_materials_mtoon",
+  "description": "Conversion rules from Unity-Chan Toon Shader 2 (UTS2) to MToon (glTF 2.0 / VRMC_materials_mtoon). Only properties with verified public names and clear 1-to-1 semantics are included; unmapped properties are handled by the engine.",
+  "rules": [
+    {
+      "source": "_MainTex",
+      "target": "baseColorTexture",
+      "transform": "copy",
+      "note": "UTS2 base albedo texture reference (_MainTex / BaseMap) copied directly to glTF baseColorTexture without reading image data."
+    },
+    {
+      "source": "_BaseColor",
+      "target": "baseColorFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 4,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "UTS2 primary RGBA base color (_BaseColor) clamped to glTF baseColorFactor RGBA [0.0, 1.0], preserving color and alpha."
+    },
+    {
+      "source": "_Clipping_Level",
+      "target": "alphaCutoff",
+      "transform": "numeric",
+      "params": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "note": "UTS2 alpha clipping threshold (_Clipping_Level) clamped to glTF alphaCutoff range [0.0, 1.0]."
+    },
+    {
+      "source": "_NormalMap",
+      "target": "normalTexture",
+      "transform": "copy",
+      "note": "UTS2 normal map texture reference (_NormalMap) copied directly to glTF normalTexture."
+    },
+    {
+      "source": "_BumpScale",
+      "target": "normalTextureScale",
+      "transform": "numeric",
+      "params": {
+        "min": 0.0,
+        "max": 10.0
+      },
+      "note": "UTS2 normal map scale (_BumpScale) clamped to non-negative [0.0, 10.0] for glTF normalTexture.scale."
+    },
+    {
+      "source": "_1st_ShadeColor",
+      "target": "shadeColorFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 3,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "UTS2 1st shadow RGBA color (_1st_ShadeColor) converted to VRMC_materials_mtoon shadeColorFactor RGB [0.0, 1.0] (alpha dropped)."
+    },
+    {
+      "source": "_1st_ShadeMap",
+      "target": "shadeMultiplyTexture",
+      "transform": "copy",
+      "note": "UTS2 1st shadow texture reference (_1st_ShadeMap) mapped directly to VRMC_materials_mtoon shadeMultiplyTexture."
+    },
+    {
+      "source": "_Emissive_Tex",
+      "target": "emissiveTexture",
+      "transform": "copy",
+      "note": "UTS2 self-illumination texture reference (_Emissive_Tex) mapped directly to glTF emissiveTexture."
+    },
+    {
+      "source": "_Emissive_Color",
+      "target": "emissiveFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 3,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "UTS2 HDR RGBA emissive tint (_Emissive_Color) converted to glTF emissiveFactor RGB [0.0, 1.0] (alpha dropped, HDR clamped)."
+    },
+    {
+      "source": "_Outline_Width",
+      "target": "outlineWidthFactor",
+      "transform": "numeric",
+      "params": {
+        "scale": 0.001,
+        "offset": 0.0,
+        "min": 0.0,
+        "max": 0.05
+      },
+      "note": "UTS2 _Outline_Width (multiplied by 0.001 in UCTS_Outline.cginc) scaled by 0.001 to MToon worldCoordinates meters and clamped to [0.0, 0.05]."
+    },
+    {
+      "source": "_Outline_Color",
+      "target": "outlineColorFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 3,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "UTS2 outline RGBA color (_Outline_Color) converted to VRMC_materials_mtoon outlineColorFactor RGB [0.0, 1.0] (alpha dropped)."
+    },
+    {
+      "source": "_Outline_Sampler",
+      "target": "outlineWidthMultiplyTexture",
+      "transform": "copy",
+      "note": "UTS2 outline width mask texture reference (_Outline_Sampler) mapped directly to VRMC_materials_mtoon outlineWidthMultiplyTexture."
+    },
+    {
+      "source": "_MatCap_Sampler",
+      "target": "matcapTexture",
+      "transform": "copy",
+      "note": "UTS2 MatCap sphere texture reference (_MatCap_Sampler) mapped directly to VRMC_materials_mtoon matcapTexture."
+    },
+    {
+      "source": "_MatCapColor",
+      "target": "matcapFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 3,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "UTS2 MatCap RGBA tint (_MatCapColor) converted to VRMC_materials_mtoon matcapFactor RGB [0.0, 1.0] (alpha dropped)."
+    },
+    {
+      "source": "_AngelRing",
+      "target": null,
+      "transform": "drop",
+      "reason": "UTS2 AngelRing anime hair highlight toggle has no equivalent in standard MToon / VRM."
+    }
+  ]
+}

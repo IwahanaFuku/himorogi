@@ -1,0 +1,450 @@
+{
+  "schema_version": 1,
+  "description": "External bidirectional VRM 0.x (VRM) <-> VRM 1.0 (VRMC_vrm, VRMC_springBone) dict-level version conversion mapping table. All field mappings, enum correspondences, unit scales, coordinate axis rules, and known lossy/unconvertible semantics are declared here rather than hard-coded in convert_version.py.",
+  "extensions": {
+    "vrm0": {
+      "root": "VRM",
+      "default_spec_version": "0.0",
+      "out_of_scope_sections": {
+        "materialProperties": {
+          "reason": "out_of_scope_material_shader_conversion",
+          "detail": "VRM 0.x materialProperties shader conversion is owned by the MToon conversion stage and is out of scope for version conversion."
+        }
+      },
+      "unconvertible_top_level_fields": {
+        "exporterVersion": {
+          "reason": "no_vrm1_equivalent_field",
+          "detail": "VRM 1.0 VRMC_vrm does not define exporterVersion (glTF asset.generator is used instead)."
+        }
+      }
+    },
+    "vrm1": {
+      "root": "VRMC_vrm",
+      "default_spec_version": "1.0",
+      "spring_bone": "VRMC_springBone",
+      "spring_bone_default_spec_version": "1.0",
+      "out_of_scope_sibling_extensions": {
+        "VRMC_materials_mtoon": {
+          "reason": "out_of_scope_material_shader_conversion",
+          "detail": "VRM 1.0 VRMC_materials_mtoon shader conversion is owned by the MToon conversion stage and is kept intact."
+        },
+        "VRMC_node_constraint": {
+          "reason": "no_vrm0_equivalent_extension",
+          "detail": "VRM 0.x has no standard node constraint extension equivalent to VRMC_node_constraint; extension is kept intact."
+        }
+      }
+    }
+  },
+  "coordinate_and_unit_rules": {
+    "gltf_forward_axis_convention": {
+      "domain": "coordinate_system",
+      "description": "VRM 0.x avatars face -Z in glTF right-handed space while VRM 1.0 avatars face +Z (180-degree Y-axis rotation). Dict-level conversion transforms VRM JSON vectors explicitly; binary mesh/node buffers are out of scope.",
+      "v0_forward": [0.0, 0.0, -1.0],
+      "v1_forward": [0.0, 0.0, 1.0],
+      "xz_flip_scale": [-1.0, 1.0, -1.0]
+    },
+    "first_person_offset_axis": {
+      "domain": "firstPerson",
+      "description": "VRM 0.x firstPerson.firstPersonBoneOffset uses a Unity left-handed {x,y,z} object in meters (+X right, +Y up, +Z forward) anchored to firstPersonBone. VRM 1.0 VRMC_vrm.lookAt.offsetFromHeadBone uses a glTF right-handed [x,y,z] array in meters (+X left, +Y up, +Z forward) always anchored to the humanoid head bone. Conversion negates X (involutory: [-x, y, z]).",
+      "v0_to_v1_axis_scale": [-1.0, 1.0, 1.0],
+      "v1_to_v0_axis_scale": [-1.0, 1.0, 1.0],
+      "unit": "meters"
+    },
+    "first_person_annotation_target": {
+      "domain": "firstPerson",
+      "description": "VRM 0.x firstPerson.meshAnnotations targets glTF meshes[] indices with PascalCase firstPersonFlag, whereas VRM 1.0 VRMC_vrm.firstPerson.meshAnnotations targets glTF nodes[] indices with camelCase type. Conversion resolves mesh <-> referencing node(s) via glTF nodes[].mesh."
+    },
+    "look_at_location_and_curve": {
+      "domain": "lookAt",
+      "description": "VRM 0.x stores lookAt settings inside VRM.firstPerson with degree range maps (xRange, yRange) plus an 8-float Unity AnimationCurve (curve). VRM 1.0 moves lookAt to VRMC_vrm.lookAt with linear range maps (inputMaxValue, outputScale); custom non-linear curves cannot be represented in VRM 1.0.",
+      "input_unit": "degrees"
+    },
+    "expression_weight_scale": {
+      "domain": "expressions",
+      "description": "VRM 0.x BlendShapeBind.weight uses a 0..100 percentage scale and targets glTF meshes[] indices, whereas VRM 1.0 morphTargetBinds[].weight uses a 0..1 normalized ratio and targets glTF nodes[] indices.",
+      "v0_to_v1_scale": 0.01,
+      "v1_to_v0_scale": 100.0
+    },
+    "expression_texture_transform_uv": {
+      "domain": "expressions",
+      "description": "VRM 0.x _MainTex_ST uses Unity bottom-left UV origin [scaleX, scaleY, offsetX, offsetY], whereas VRM 1.0 textureTransformBinds uses glTF top-left UV origin {scale:[sx,sy], offset:[ox,oy]}. Vertical offset converts via offset_v' = 1.0 - scale_v - offset_v (involutory)."
+    },
+    "spring_bone_vector_axis": {
+      "domain": "springBone",
+      "description": "VRM 0.x secondaryAnimation collider offset and gravityDir are {x,y,z} objects in VRM 0.x -Z-forward glTF space; VRM 1.0 VRMC_springBone collider offset/tail and joint gravityDir are [x,y,z] arrays in VRM 1.0 +Z-forward glTF space. Conversion applies a 180-degree Y-axis rotation ([-x, y, -z], involutory) and keeps radius/hitRadius in meters.",
+      "v0_to_v1_axis_scale": [-1.0, 1.0, -1.0],
+      "v1_to_v0_axis_scale": [-1.0, 1.0, -1.0],
+      "unit": "meters"
+    },
+    "spring_bone_parameter_scale": {
+      "domain": "springBone",
+      "description": "VRM 0.x secondaryAnimation boneGroup uses uniform per-group parameters (stiffiness, dragForce, gravityPower, hitRadius) on root bones, whereas VRM 1.0 VRMC_springBone uses explicit per-joint arrays. Scale factors are externalized here (default 1.0 for lossless nominal round-trip).",
+      "stiffness_v0_to_v1_scale": 1.0,
+      "stiffness_v1_to_v0_scale": 1.0,
+      "drag_force_v0_to_v1_scale": 1.0,
+      "drag_force_v1_to_v0_scale": 1.0,
+      "gravity_power_v0_to_v1_scale": 1.0,
+      "gravity_power_v1_to_v0_scale": 1.0,
+      "hit_radius_v0_to_v1_scale": 1.0,
+      "hit_radius_v1_to_v0_scale": 1.0
+    }
+  },
+  "meta": {
+    "v0_to_v1_scalar_fields": {
+      "title": "name",
+      "version": "version",
+      "contactInformation": "contactInformation",
+      "otherLicenseUrl": "otherLicenseUrl"
+    },
+    "v0_string_to_v1_list_fields": {
+      "author": {
+        "v1_field": "authors",
+        "join_separator": ", "
+      },
+      "reference": {
+        "v1_field": "references",
+        "join_separator": ", "
+      }
+    },
+    "thumbnail_field": {
+      "v0_field": "texture",
+      "v1_field": "thumbnailImage",
+      "v0_unset_value": -1
+    },
+    "v0_field_aliases": {
+      "violentUsageName": "violentUssageName",
+      "sexualUsageName": "sexualUssageName",
+      "commercialUsageName": "commercialUssageName"
+    },
+    "allowed_user_v0_to_v1": {
+      "OnlyAuthor": "onlyAuthor",
+      "ExplicitlyLicensedPerson": "onlySeparatelyLicensedPerson",
+      "Everyone": "everyone"
+    },
+    "allow_disallow_v0_to_bool": {
+      "Allow": true,
+      "Disallow": false
+    },
+    "boolean_permission_fields": {
+      "violentUssageName": "allowExcessivelyViolentUsage",
+      "sexualUssageName": "allowExcessivelySexualUsage"
+    },
+    "commercial_usage": {
+      "v0_field": "commercialUssageName",
+      "v1_field": "commercialUsage",
+      "v0_to_v1": {
+        "Disallow": "personalNonProfit",
+        "Allow": "corporation"
+      },
+      "v1_to_v0": {
+        "personalNonProfit": "Disallow",
+        "personalProfit": "Allow",
+        "corporation": "Allow"
+      },
+      "lossy_v1_to_v0_values": ["personalProfit"]
+    },
+    "default_v1_license_url": "https://vrm.dev/licenses/1.0/",
+    "license_v0_to_v1": {
+      "Redistribution_Prohibited": {
+        "licenseUrl": "https://vrm.dev/licenses/1.0/",
+        "allowRedistribution": false,
+        "modification": "prohibited",
+        "creditNotation": "required",
+        "lossy": false
+      },
+      "CC0": {
+        "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "allowRedistribution": true,
+        "modification": "allowModificationRedistribution",
+        "creditNotation": "unnecessary",
+        "lossy": false
+      },
+      "CC_BY": {
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "allowRedistribution": true,
+        "modification": "allowModificationRedistribution",
+        "creditNotation": "required",
+        "lossy": false
+      },
+      "CC_BY_NC": {
+        "licenseUrl": "https://creativecommons.org/licenses/by-nc/4.0/",
+        "allowRedistribution": true,
+        "modification": "allowModificationRedistribution",
+        "creditNotation": "required",
+        "lossy": false
+      },
+      "CC_BY_SA": {
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+        "allowRedistribution": true,
+        "modification": "allowModificationRedistribution",
+        "creditNotation": "required",
+        "lossy": true,
+        "loss_reason": "share_alike_not_modeled_in_vrm1_flags",
+        "loss_detail": "VRM 1.0 meta flags have no dedicated ShareAlike boolean; preserved via CC_BY_SA licenseUrl and recorded."
+      },
+      "CC_BY_NC_SA": {
+        "licenseUrl": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+        "allowRedistribution": true,
+        "modification": "allowModificationRedistribution",
+        "creditNotation": "required",
+        "lossy": true,
+        "loss_reason": "share_alike_not_modeled_in_vrm1_flags",
+        "loss_detail": "VRM 1.0 meta flags have no dedicated ShareAlike boolean; preserved via CC_BY_NC_SA licenseUrl and recorded."
+      },
+      "CC_BY_ND": {
+        "licenseUrl": "https://creativecommons.org/licenses/by-nd/4.0/",
+        "allowRedistribution": true,
+        "modification": "prohibited",
+        "creditNotation": "required",
+        "lossy": false
+      },
+      "CC_BY_NC_ND": {
+        "licenseUrl": "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+        "allowRedistribution": true,
+        "modification": "prohibited",
+        "creditNotation": "required",
+        "lossy": false
+      },
+      "Other": {
+        "licenseUrl": "https://vrm.dev/licenses/1.0/",
+        "allowRedistribution": false,
+        "modification": "prohibited",
+        "creditNotation": "required",
+        "lossy": false
+      }
+    },
+    "v0_only_fields": {
+      "otherPermissionUrl": {
+        "reason": "no_vrm1_equivalent_field",
+        "detail": "VRM 0.x meta.otherPermissionUrl has no dedicated VRM 1.0 VRMC_vrm.meta field."
+      }
+    },
+    "v1_only_fields": {
+      "copyrightInformation": {
+        "reason": "no_vrm0_equivalent_field",
+        "detail": "VRM 1.0 meta.copyrightInformation has no equivalent field in VRM 0.x meta."
+      },
+      "thirdPartyLicenses": {
+        "reason": "no_vrm0_equivalent_field",
+        "detail": "VRM 1.0 meta.thirdPartyLicenses has no equivalent field in VRM 0.x meta."
+      },
+      "allowPoliticalOrReligiousUsage": {
+        "reason": "no_vrm0_equivalent_field",
+        "detail": "VRM 1.0 meta.allowPoliticalOrReligiousUsage has no equivalent field in VRM 0.x meta."
+      },
+      "allowAntisocialOrHateUsage": {
+        "reason": "no_vrm0_equivalent_field",
+        "detail": "VRM 1.0 meta.allowAntisocialOrHateUsage has no equivalent field in VRM 0.x meta."
+      }
+    }
+  },
+  "humanoid": {
+    "v0_to_v1_bone_names": {
+      "hips": "hips",
+      "spine": "spine",
+      "chest": "chest",
+      "upperChest": "upperChest",
+      "neck": "neck",
+      "head": "head",
+      "leftEye": "leftEye",
+      "rightEye": "rightEye",
+      "jaw": "jaw",
+      "leftShoulder": "leftShoulder",
+      "leftUpperArm": "leftUpperArm",
+      "leftLowerArm": "leftLowerArm",
+      "leftHand": "leftHand",
+      "rightShoulder": "rightShoulder",
+      "rightUpperArm": "rightUpperArm",
+      "rightLowerArm": "rightLowerArm",
+      "rightHand": "rightHand",
+      "leftUpperLeg": "leftUpperLeg",
+      "leftLowerLeg": "leftLowerLeg",
+      "leftFoot": "leftFoot",
+      "leftToes": "leftToes",
+      "rightUpperLeg": "rightUpperLeg",
+      "rightLowerLeg": "rightLowerLeg",
+      "rightFoot": "rightFoot",
+      "rightToes": "rightToes",
+      "leftThumbProximal": "leftThumbMetacarpal",
+      "leftThumbIntermediate": "leftThumbProximal",
+      "leftThumbDistal": "leftThumbDistal",
+      "leftIndexProximal": "leftIndexProximal",
+      "leftIndexIntermediate": "leftIndexIntermediate",
+      "leftIndexDistal": "leftIndexDistal",
+      "leftMiddleProximal": "leftMiddleProximal",
+      "leftMiddleIntermediate": "leftMiddleIntermediate",
+      "leftMiddleDistal": "leftMiddleDistal",
+      "leftRingProximal": "leftRingProximal",
+      "leftRingIntermediate": "leftRingIntermediate",
+      "leftRingDistal": "leftRingDistal",
+      "leftLittleProximal": "leftLittleProximal",
+      "leftLittleIntermediate": "leftLittleIntermediate",
+      "leftLittleDistal": "leftLittleDistal",
+      "rightThumbProximal": "rightThumbMetacarpal",
+      "rightThumbIntermediate": "rightThumbProximal",
+      "rightThumbDistal": "rightThumbDistal",
+      "rightIndexProximal": "rightIndexProximal",
+      "rightIndexIntermediate": "rightIndexIntermediate",
+      "rightIndexDistal": "rightIndexDistal",
+      "rightMiddleProximal": "rightMiddleProximal",
+      "rightMiddleIntermediate": "rightMiddleIntermediate",
+      "rightMiddleDistal": "rightMiddleDistal",
+      "rightRingProximal": "rightRingProximal",
+      "rightRingIntermediate": "rightRingIntermediate",
+      "rightRingDistal": "rightRingDistal",
+      "rightLittleProximal": "rightLittleProximal",
+      "rightLittleIntermediate": "rightLittleIntermediate",
+      "rightLittleDistal": "rightLittleDistal"
+    },
+    "v0_mecanim_settings": [
+      "armStretch",
+      "legStretch",
+      "upperArmTwist",
+      "lowerArmTwist",
+      "upperLegTwist",
+      "lowerLegTwist",
+      "feetSpacing",
+      "hasTranslationDoF"
+    ],
+    "v0_bone_extra_fields": [
+      "useDefaultValues",
+      "min",
+      "max",
+      "center",
+      "axisLength"
+    ],
+    "v0_default_mecanim_settings": {
+      "armStretch": 0.05,
+      "legStretch": 0.05,
+      "upperArmTwist": 0.5,
+      "lowerArmTwist": 0.5,
+      "upperLegTwist": 0.5,
+      "lowerLegTwist": 0.5,
+      "feetSpacing": 0.0,
+      "hasTranslationDoF": false
+    }
+  },
+  "firstPerson": {
+    "flag_v0_to_v1": {
+      "Auto": "auto",
+      "Both": "both",
+      "ThirdPersonOnly": "thirdPersonOnly",
+      "FirstPersonOnly": "firstPersonOnly"
+    },
+    "look_at_type_v0_to_v1": {
+      "Bone": "bone",
+      "BlendShape": "expression"
+    },
+    "look_at_range_maps_v0_to_v1": {
+      "lookAtHorizontalInner": "rangeMapHorizontalInner",
+      "lookAtHorizontalOuter": "rangeMapHorizontalOuter",
+      "lookAtVerticalDown": "rangeMapVerticalDown",
+      "lookAtVerticalUp": "rangeMapVerticalUp"
+    },
+    "range_map_fields_v0_to_v1": {
+      "xRange": "inputMaxValue",
+      "yRange": "outputScale"
+    },
+    "v0_default_linear_curve": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+  },
+  "expressions": {
+    "preset_v0_to_v1": {
+      "joy": "happy",
+      "angry": "angry",
+      "sorrow": "sad",
+      "neutral": "neutral",
+      "blink": "blink",
+      "blink_l": "blinkLeft",
+      "blink_r": "blinkRight",
+      "lookup": "lookUp",
+      "lookdown": "lookDown",
+      "lookleft": "lookLeft",
+      "lookright": "lookRight",
+      "a": "aa",
+      "i": "ih",
+      "u": "ou",
+      "e": "ee",
+      "o": "oh"
+    },
+    "v0_preset_display_names": {
+      "joy": "Joy",
+      "angry": "Angry",
+      "sorrow": "Sorrow",
+      "fun": "Fun",
+      "neutral": "Neutral",
+      "blink": "Blink",
+      "blink_l": "Blink_L",
+      "blink_r": "Blink_R",
+      "lookup": "LookUp",
+      "lookdown": "LookDown",
+      "lookleft": "LookLeft",
+      "lookright": "LookRight",
+      "a": "A",
+      "i": "I",
+      "u": "U",
+      "e": "E",
+      "o": "O"
+    },
+    "v0_custom_preset_name": "unknown",
+    "non_equivalent_presets": {
+      "v0_without_v1": {
+        "fun": {
+          "fallback": "custom",
+          "custom_name": "Fun",
+          "reason": "preset_meaning_mismatch_downgraded_to_custom",
+          "detail": "VRM 0.x 'Fun' differs in meaning from VRM 1.0 'relaxed'; converted to expressions.custom['Fun'] instead of force-mapping to 'relaxed'."
+        }
+      },
+      "v1_without_v0": {
+        "relaxed": {
+          "fallback": "custom",
+          "custom_name": "relaxed",
+          "reason": "preset_meaning_mismatch_downgraded_to_custom",
+          "detail": "VRM 1.0 'relaxed' differs in meaning from VRM 0.x 'Fun'; converted to custom blendShapeGroup (presetName='unknown', name='relaxed')."
+        },
+        "surprised": {
+          "fallback": "custom",
+          "custom_name": "surprised",
+          "reason": "no_vrm0_standard_preset_downgraded_to_custom",
+          "detail": "VRM 0.x BlendShapeMaster has no standard 'surprised' preset; converted to custom blendShapeGroup (presetName='unknown', name='surprised')."
+        }
+      }
+    },
+    "v1_override_fields": ["overrideBlink", "overrideLookAt", "overrideMouth"],
+    "v1_default_override_value": "none",
+    "material_color_property_v0_to_v1": {
+      "_Color": "color",
+      "_ShadeColor": "shadeColor",
+      "_EmissionColor": "emissionColor",
+      "_RimColor": "rimColor",
+      "_OutlineColor": "outlineColor"
+    },
+    "texture_transform_v0_property": "_MainTex_ST"
+  },
+  "springBone": {
+    "v0_bone_group_fields": {
+      "comment": "name",
+      "stiffiness": "stiffness",
+      "gravityPower": "gravityPower",
+      "gravityDir": "gravityDir",
+      "dragForce": "dragForce",
+      "hitRadius": "hitRadius",
+      "center": "center",
+      "bones": "joints",
+      "colliderGroups": "colliderGroups"
+    },
+    "v0_field_aliases": {
+      "stiffness": "stiffiness"
+    },
+    "v0_unset_center_value": -1,
+    "v1_to_v0_joint_aggregation": "root",
+    "v1_to_v0_capsule_strategy": "endpoint_spheres",
+    "default_joint_params": {
+      "stiffness": 1.0,
+      "gravityPower": 0.0,
+      "gravityDir": [0.0, -1.0, 0.0],
+      "dragForce": 0.4,
+      "hitRadius": 0.02
+    }
+  }
+}
