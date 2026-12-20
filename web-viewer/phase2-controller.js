@@ -1203,6 +1203,12 @@ export function initPhase2Controller(ctx) {
       updateStageCliPreview();
       refreshStates();
     },
+    getLastLintResult() {
+      return lastLintResult;
+    },
+    getLastBatchResult() {
+      return lastBatchResult;
+    },
     onPipelineLintReport(lintReport, meta = {}) {
       if (!lintReport) return;
       lastLintResult = {

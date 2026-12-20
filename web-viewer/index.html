@@ -1311,6 +1311,116 @@
               </div>
             </div>
           </div>
+
+          <!-- 5C: Promo Video Mode (売り動画の自動編集書き出し) -->
+          <div id="p5-promo-card" class="p5-export-card p5-promo-card">
+            <div class="p5-promo-header">
+              <div class="p5-promo-title-row">
+                <h4>売り動画モード（自動編集書き出し — 1本連続録画）</h4>
+                <span id="p5-promo-catalog-badge" class="badge">読込中...</span>
+                <span id="p5-promo-total-duration" class="badge">合計尺目安: —</span>
+              </div>
+              <p class="small">
+                <code>presets/promo_segments.json</code> のセグメント定義から、タイトルカード・選択セグメント（カメラ自動移動・速度ランプ・前後比較レイアウト・固定テンプレートテロップ合成）・エンドカードを1本の動画（mp4 / WebM、無音・ブラウザ内完結）として連続書き出しします。書体・位置・配色は固定テンプレートで、文言のみ編集できます（変数: <code>{{model_name}}</code> / <code>{{conversion_preset}}</code> 等）。
+              </p>
+            </div>
+
+            <div class="p5-promo-settings-grid">
+              <label class="p5-field">
+                <span>前後比較レイアウト</span>
+                <select id="p5-promo-layout">
+                  <option value="auto" selected>セグメント既定（モーション系＝左右並列 / MToon＝全画面ワイプ）</option>
+                  <option value="side_by_side">(a) 左右並列（変換前 / 変換後ラベル常時表示）</option>
+                  <option value="wipe">(b) 全画面ワイプ（境界が横切り片側ずつ全画面表示）</option>
+                </select>
+              </label>
+              <label class="p5-field">
+                <span>出力形式</span>
+                <select id="p5-promo-format">
+                  <option value="auto" selected>自動推奨 (MP4 優先 / WebM 自動フォールバック)</option>
+                  <option value="mp4">MP4 (H.264 / video/mp4)</option>
+                  <option value="webm_vp9">WebM (VP9 / video/webm)</option>
+                  <option value="webm_vp8">WebM (VP8 / video/webm)</option>
+                </select>
+              </label>
+              <label class="p5-field">
+                <span>解像度</span>
+                <select id="p5-promo-preset"></select>
+              </label>
+              <label class="p5-field">
+                <span>FPS</span>
+                <select id="p5-promo-fps">
+                  <option value="30" selected>30 fps</option>
+                  <option value="60">60 fps</option>
+                </select>
+              </label>
+              <label class="p5-field">
+                <span>ビットレート</span>
+                <select id="p5-promo-bitrate">
+                  <option value="4">4 Mbps</option>
+                  <option value="8" selected>8 Mbps</option>
+                  <option value="14">14 Mbps</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="p5-promo-cards-row">
+              <div class="p5-promo-card-box">
+                <label class="toggle"><input id="p5-promo-chk-title" type="checkbox" checked /> 冒頭タイトルカードを入れる (2.5秒)</label>
+                <div class="p5-promo-card-inputs">
+                  <label class="p5-promo-inline-field"><span>見出し</span><input id="p5-promo-title-headline" type="text" /></label>
+                  <label class="p5-promo-inline-field"><span>サブ</span><input id="p5-promo-title-subline" type="text" /></label>
+                </div>
+              </div>
+              <div class="p5-promo-card-box">
+                <label class="toggle"><input id="p5-promo-chk-end" type="checkbox" checked /> 末尾エンドカードを入れる (2.5秒)</label>
+                <div class="p5-promo-card-inputs">
+                  <label class="p5-promo-inline-field"><span>製品名</span><input id="p5-promo-end-product" type="text" /></label>
+                  <label class="p5-promo-inline-field"><span>URL</span><input id="p5-promo-end-repo-url" type="text" /></label>
+                </div>
+              </div>
+            </div>
+
+            <div class="p5-promo-toolbar">
+              <div class="btn-row">
+                <button id="p5-promo-btn-select-all" type="button" class="small-btn">全 10 セグメント選択</button>
+                <button id="p5-promo-btn-select-core" type="button" class="small-btn">主目的 2 本のみ (SpringBone + Twist)</button>
+                <button id="p5-promo-btn-reset-order" type="button" class="small-btn">既定順・既定文言に戻す</button>
+              </div>
+              <div class="p5-promo-toggles">
+                <label class="toggle"><input id="p5-promo-chk-hide-helpers" type="checkbox" checked /> グリッド・座標軸を隠して録画</label>
+                <label class="toggle"><input id="p5-promo-chk-auto-convert" type="checkbox" checked /> 変換後モデル未生成時は書き出し前に自動変換（既変換なら再利用）</label>
+              </div>
+            </div>
+
+            <div id="p5-promo-segment-list" class="p5-promo-segment-list"></div>
+
+            <div id="p5-promo-live-wrap" class="p5-promo-live-wrap" hidden>
+              <div class="small">合成フレーム・ライブプレビュー（録画対象と同一キャンバス）</div>
+              <canvas id="p5-promo-live-canvas" class="p5-promo-live-canvas"></canvas>
+            </div>
+
+            <div id="p5-promo-progress-wrap" class="p5-promo-progress-wrap" hidden>
+              <div class="p5-promo-progress-track">
+                <div id="p5-promo-progress-fill" class="p5-promo-progress-fill" style="width: 0%;"></div>
+              </div>
+              <div id="p5-promo-progress-text" class="small mono"></div>
+            </div>
+
+            <div class="btn-row p5-promo-actions">
+              <button id="p5-promo-btn-preview" type="button">プレビュー再生（録画なし）</button>
+              <button id="p5-promo-btn-export" class="primary" type="button">売り動画を自動編集書き出し（1本出力）</button>
+              <button id="p5-promo-btn-cancel" type="button" disabled>キャンセル</button>
+            </div>
+
+            <div id="p5-promo-status" class="status-line">待機中 — セグメントを選んで「プレビュー再生」または「売り動画を自動編集書き出し」を実行できます（BGM/音声なし・ローカル処理）。</div>
+
+            <div id="p5-promo-result-wrap" class="p5-preview-wrap" hidden>
+              <div id="p5-promo-result-meta" class="small"></div>
+              <video id="p5-promo-result-video" class="p5-video-preview" controls loop muted playsinline></video>
+              <button id="p5-promo-btn-redownload" type="button" class="small-btn">もう一度売り動画をダウンロード</button>
+            </div>
+          </div>
         </div>
 
       </div>
