@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Himorogi Web Viewer Spike — 3-Point Integration Proof</title>
+  <title>Himorogi Web Viewer — Phase 1–5</title>
   <link rel="stylesheet" href="./styles.css" />
   <script type="importmap">
     {
@@ -14,6 +14,7 @@
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/",
         "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.min.js",
         "@pixiv/three-vrm/nodes": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/nodes/index.module.js",
+        "@pixiv/three-vrm-animation": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm-animation@3.6.1/lib/three-vrm-animation.module.min.js",
         "mmd-parser": "https://cdn.jsdelivr.net/npm/mmd-parser@1.1.4/build/mmdparser.module.mjs",
         "@takahirox/three-mmd": "https://cdn.jsdelivr.net/npm/@takahirox/three-mmd@0.1.4/dist/index.js",
         "@takahirox/three-mmd/": "https://cdn.jsdelivr.net/npm/@takahirox/three-mmd@0.1.4/dist/"
@@ -22,129 +23,1312 @@
   </script>
 </head>
 <body>
+  <div id="global-drop-overlay" class="global-drop-overlay" hidden>
+    <div class="drop-overlay-inner">
+      <strong>ここにドロップして読み込み</strong>
+      <span>単一ファイル (.vrm / .glb / .gltf / .json / .pmx / .vmd / .vrma) ・ フォルダ ・ ZIP 対応</span>
+    </div>
+  </div>
+
   <header class="app-header">
     <div class="app-title">
-      <h1>Himorogi Web Viewer Spike</h1>
-      <span class="subtitle">統合実証（three-vrm / Pyodide Worker / three-mmd）</span>
+      <h1>Himorogi Web Viewer</h1>
+      <span class="subtitle">Phase 1 (核) + Phase 2 (13段・Lint 21・Verify・Batch・規約辞書) + Phase 3 (ポーズ・モーション・表情) + Phase 4 (揺れもの編集・上書きJSON往復) + Phase 5 (表示環境・3体系ライティング・MToon編集・情報・PNG/動画出力)</span>
     </div>
     <div class="runtime-badges">
       <span id="badge-three" class="badge">three r...</span>
       <span id="badge-renderer" class="badge">WebGPURenderer init...</span>
-      <span id="badge-startup" class="badge">startup: ...</span>
-      <span id="badge-loadsize" class="badge">initial load: ...</span>
+      <span id="badge-worker" class="badge">Pyodide 314.0.8</span>
+      <span id="badge-frames" class="badge mono">render frames: 0</span>
       <button id="btn-toggle-webgl" type="button">WebGL2 強制で再読込</button>
     </div>
   </header>
 
-  <main class="workspace">
-    <section class="viewport-pane" aria-label="3D Viewport">
-      <div class="viewport-toolbar">
-        <div class="toolbar-group">
-          <span class="toolbar-label">SpringBone</span>
-          <label class="toggle">
-            <input id="chk-sway" type="checkbox" checked />
-            自動揺れモーション
-          </label>
-          <button id="btn-impulse" type="button">ひと揺らし</button>
+  <main class="app-main">
+    <!-- Intake Strip -->
+    <section class="card intake-card" aria-label="ファイル入力">
+      <div class="intake-top">
+        <div id="drop-zone" class="drop-zone">
+          <div class="drop-zone-text">
+            <strong>ドラッグ＆ドロップ（単一ファイル / フォルダ / ZIP）</strong>
+            <span>対応形式: VRM (.vrm / .glb), glTF JSON (.gltf / .json), PMX (.pmx + テクスチャ/readme 同梱フォルダ・ZIP)</span>
+          </div>
+          <div class="picker-row">
+            <label class="file-btn primary">
+              ファイル / ZIP を選択
+              <input id="input-file" type="file" accept=".vrm,.glb,.gltf,.json,.pmx,.zip" />
+            </label>
+            <label class="file-btn">
+              フォルダを選択 (PMX推奨)
+              <input id="input-folder" type="file" webkitdirectory multiple />
+            </label>
+          </div>
         </div>
-        <div class="toolbar-group">
-          <button id="btn-reset-cam" type="button">カメラリセット</button>
+
+        <div class="sample-box">
+          <div class="sample-title">サンプルモデル（再配布可能・CDN 実行時読込）</div>
+          <div class="btn-row">
+            <button id="btn-sample-vrm1" type="button">Seed-san (VRM 1.0)</button>
+            <button id="btn-sample-vrm0" type="button">AliciaSolid (VRM 0.x)</button>
+            <button id="btn-sample-pmx" type="button">CG-CA Gene Light (PMX)</button>
+            <button id="btn-sample-gltf" type="button">合成 glTF JSON</button>
+          </div>
         </div>
       </div>
-      <div id="canvas-host">
-        <div id="viewport-overlay" class="viewport-overlay">初期化中...</div>
+
+      <div id="pmx-candidate-row" class="candidate-row" hidden>
+        <label for="select-pmx-candidate">フォルダ / ZIP 内の PMX 候補:</label>
+        <select id="select-pmx-candidate"></select>
+      </div>
+
+      <div id="intake-status" class="status-line">待機中 — ファイル / フォルダ / ZIP をドロップするか、サンプルモデルを選択してください（ローカル処理のみ・サーバー送信なし）。</div>
+    </section>
+
+    <!-- PMX Terms Gate + Dictionary Link Result (shown when a PMX is evaluated) -->
+    <section id="gate-report-container" class="gate-report-wrap" hidden aria-label="PMX規約ゲート判定結果"></section>
+
+    <!-- Dual-Pane 3D Comparison Workspace -->
+    <section class="card stage-card-wrap" aria-label="2画面比較ビューポート">
+      <div class="stage-toolbar">
+        <div class="toolbar-group">
+          <label class="inline-field">
+            表示レイアウト
+            <select id="select-layout">
+              <option value="split" selected>2画面比較（変換前 / 変換後）</option>
+              <option value="left">変換前のみ (Before)</option>
+              <option value="right">変換後のみ (After)</option>
+            </select>
+          </label>
+          <label class="toggle">
+            <input id="chk-link-cam" type="checkbox" checked />
+            カメラ連動
+          </label>
+          <button id="btn-reset-cam" type="button">カメラリセット</button>
+        </div>
+
+        <div class="toolbar-group">
+          <span class="toolbar-label">再生同期</span>
+          <button id="btn-play-pause" type="button">一時停止</button>
+          <label class="toggle">
+            <input id="chk-sway" type="checkbox" checked />
+            自動揺れ
+          </label>
+          <button id="btn-impulse" type="button">ひと揺らし</button>
+          <button id="btn-reset-phase" type="button">位相リセット</button>
+          <label class="inline-field">
+            表情同期
+            <select id="select-expression">
+              <option value="neutral" selected>neutral</option>
+              <option value="happy">happy</option>
+              <option value="angry">angry</option>
+              <option value="sad">sad</option>
+              <option value="relaxed">relaxed</option>
+              <option value="surprised">surprised</option>
+              <option value="blink">blink</option>
+              <option value="aa">aa</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="toolbar-group">
+          <label class="toggle">
+            <input id="chk-sb-chains" type="checkbox" />
+            揺れもの色分け
+          </label>
+          <label class="toggle">
+            <input id="chk-sb-colliders" type="checkbox" />
+            コライダ表示
+          </label>
+          <label class="toggle">
+            <input id="chk-pmx-physics" type="checkbox" />
+            PMX 物理演算 (既定 OFF)
+          </label>
+        </div>
+      </div>
+
+      <div class="p3-timeline-bar" aria-label="Phase 3 再生同期タイムライン">
+        <div class="p3-tl-group">
+          <span id="p3-mode-badge" class="badge">自動揺れ (Phase 1)</span>
+          <button id="p3-btn-play-pause" type="button">一時停止</button>
+          <button id="p3-btn-rewind" type="button" title="先頭フレームへ戻す">先頭へ</button>
+          <button id="p3-btn-step-prev" type="button" title="1フレーム戻る" disabled>◀ -1F</button>
+          <button id="p3-btn-step-next" type="button" title="1フレーム進む" disabled>+1F ▶</button>
+        </div>
+        <div class="p3-tl-seek">
+          <input id="p3-seek-slider" type="range" min="0" max="90" step="1" value="0" disabled aria-label="フレームシーク" />
+          <span id="p3-time-readout" class="mono small p3-time-readout">自動揺れモード（テストモーション / VMD / VRMA 選択でフレームシーク有効）</span>
+        </div>
+        <div class="p3-tl-group">
+          <label class="inline-field">
+            速度
+            <select id="p3-speed-select" aria-label="再生速度プリセット">
+              <option value="0.25">0.25x</option>
+              <option value="0.5">0.50x</option>
+              <option value="0.75">0.75x</option>
+              <option value="1" selected>1.00x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.50x</option>
+              <option value="2">2.00x</option>
+            </select>
+          </label>
+          <input id="p3-speed-range" class="p3-speed-range" type="range" min="0.1" max="2.5" step="0.05" value="1" aria-label="再生速度スライダー" />
+          <span id="p3-speed-label" class="mono small p3-speed-label">1.00x</span>
+          <label class="toggle">
+            <input id="p3-chk-loop" type="checkbox" checked />
+            ループ
+          </label>
+        </div>
+      </div>
+
+      <div id="pmx-physics-warn" class="alert-box warn compact-alert" hidden>
+        ⚠ 注意: PMX 物理演算（MMDPhysics / Ammo.js）を有効にしました。three-mmd 0.1.4 + WebGPU 環境では挙動が不安定・高負荷になる場合があります。通常確認は既定 OFF を推奨します。
+      </div>
+
+      <div id="stage-grid" class="stage-grid" data-layout="split">
+        <!-- Left Pane: Before -->
+        <div id="pane-left-wrap" class="pane-wrap">
+          <div class="pane-header">
+            <span class="pane-title">変換前 (Before)</span>
+            <span id="left-state-badge" class="badge">待機中</span>
+          </div>
+          <div id="left-sdef-banner" class="sdef-banner" hidden></div>
+          <div id="left-canvas-host" class="canvas-host" data-display-state="idle">
+            <div id="left-loading-banner" class="loading-banner" hidden></div>
+            <div id="left-diag-hud" class="diagnostics-hud mono" hidden></div>
+            <div id="left-overlay" class="viewport-overlay">初期化中...</div>
+          </div>
+        </div>
+
+        <!-- Right Pane: After -->
+        <div id="pane-right-wrap" class="pane-wrap">
+          <div class="pane-header">
+            <span class="pane-title">変換後 (After)</span>
+            <span id="right-state-badge" class="badge">待機中</span>
+          </div>
+          <div id="right-sdef-banner" class="sdef-banner" hidden></div>
+          <div id="right-canvas-host" class="canvas-host" data-display-state="idle">
+            <div id="right-loading-banner" class="loading-banner" hidden></div>
+            <div id="right-diag-hud" class="diagnostics-hud mono" hidden></div>
+            <div id="right-overlay" class="viewport-overlay">初期化中...</div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <aside class="side-pane">
-      <!-- Proof 1 -->
-      <section class="card" id="card-vrm">
-        <div class="card-header">
-          <h2>1. three-vrm 表示（VRM 1.0 &amp; 0.x + SpringBone）</h2>
-          <span class="badge">three r186 + WebGPURenderer</span>
-        </div>
-        <p class="card-desc">
-          <code>@pixiv/three-vrm@3.6.1</code> と <code>MToonNodeMaterial</code> で VRM 1.0 / 0.x を表示し、SpringBone の揺れを確認します。
-        </p>
-        <div class="btn-row">
-          <button id="btn-load-vrm1" class="primary" type="button">VRM 1.0 (Seed-san)</button>
-          <button id="btn-load-vrm0" class="primary" type="button">VRM 0.x (AliciaSolid)</button>
-          <label class="file-btn">
-            ローカル .vrm を開く
-            <input id="input-vrm-file" type="file" accept=".vrm,.glb" />
-          </label>
-        </div>
-        <div id="vrm-status" class="status-line">待機中（ボタンを押して VRM 1.0 / 0.x を読み込んでください）</div>
-      </section>
+    <!-- Tabbed Operations Workspace (Phase 1 Pipeline + Phase 2 Individual Stages & Diagnostics) -->
+    <section class="card ops-card" aria-label="Himorogi 実行・診断ワークスペース">
+      <div class="ops-tabs" role="tablist" aria-label="実行モード切替">
+        <button type="button" class="ops-tab active" role="tab" aria-selected="true" data-tab="pipeline">パイプライン変換 (7プリセット)</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="stage">個別段の実行 (13サブコマンド)</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="lint">Lint 診断パネル (21項目)</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="verify">Verify 単独実行</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="batch">一括実行 (Batch)</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="dict">規約辞書連携 (PMX)</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="motion">ポーズ・モーション・表情 (Phase 3)</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="springbone">揺れもの編集・上書きJSON (Phase 4)</button>
+        <button type="button" class="ops-tab" role="tab" aria-selected="false" data-tab="display">表示環境・マテリアル・情報・出力 (Phase 5)</button>
+      </div>
 
-      <!-- Proof 2 -->
-      <section class="card" id="card-pyodide">
+      <!-- TAB 1: Phase 1 Pipeline Conversion & Automatic Verify -->
+      <div id="panel-pipeline" class="ops-panel active" role="tabpanel">
         <div class="card-header">
-          <h2>2. Pyodide Worker + Himorogi コア実行</h2>
-          <span class="badge">convert_springbone (仮想FS受渡)</span>
+          <h2>Himorogi パイプライン変換・自動 Verify・ZIP 出力</h2>
+          <span class="badge">Pyodide 314.0.8 Worker + Himorogi コア直結</span>
         </div>
-        <p class="card-desc">
-          Web Worker 上で <code>Pyodide 314.0.8</code> を遅延起動し、<code>vrm-convert-trial</code> の <code>convert_springbone.py</code> を使って glTF JSON の揺れもの分類を実行します。
-        </p>
-        <div class="btn-row">
-          <button id="btn-run-sample-py" class="primary" type="button">サンプル glTF JSON で分類実行</button>
-          <label class="file-btn">
-            ローカル glTF JSON を分類
-            <input id="input-gltf-file" type="file" accept=".json,.gltf" />
-          </label>
-        </div>
-        <div id="py-status" class="status-line">待機中（Pyodide は未起動：初回実行時に CDN から読み込みます）</div>
-        <div id="py-result-wrap"></div>
-      </section>
 
-      <!-- Proof 3 -->
-      <section class="card" id="card-mmd">
-        <div class="card-header">
-          <h2>3. three-mmd 表示（PMX・物理OFF・隔離モジュール）</h2>
-          <span class="badge">@takahirox/three-mmd@0.1.4</span>
-        </div>
-        <p class="card-desc">
-          <code>three-vrm</code> と同一の <code>three@0.186.0</code> / <code>WebGPURenderer</code> 上で <code>MMDLoader</code>（物理OFF）を実行します。エラー時は VRM / Pyodide に影響せず隔離表示します。
-        </p>
-        <div class="btn-row">
-          <button id="btn-load-pmx-sample" class="primary" type="button">PMX サンプル表示 (Gene_light)</button>
-          <label class="file-btn">
-            ローカル PMX フォルダを開く
-            <input id="input-pmx-dir" type="file" webkitdirectory multiple />
-          </label>
-        </div>
-        <div id="pmx-status" class="status-line">待機中（three-mmd は押下時に動的 import されます）</div>
-      </section>
+        <div class="pipeline-controls">
+          <div class="preset-picker-col">
+            <label for="select-preset">プリセット選択 (<code>rules/pipeline_presets.json</code> の 7 プリセット):</label>
+            <select id="select-preset"></select>
+            <div id="preset-desc" class="preset-desc"></div>
+            <div id="preset-stages" class="preset-stages"></div>
+          </div>
 
-      <!-- License & Attribution -->
-      <section class="card" id="card-credits">
-        <div class="card-header">
-          <h2>サンプルモデル出所・ライセンス</h2>
+          <div class="action-col">
+            <button id="btn-run-convert" class="primary lg-btn" type="button" disabled>変換実行 (Worker + 自動Verify)</button>
+            <button id="btn-download-zip" class="lg-btn" type="button" disabled>ZIP ダウンロード (変換後VRM + レポート + 上書きJSON)</button>
+          </div>
         </div>
-        <ul class="credits">
-          <li>
-            <strong>Seed-san (VRM 1.0)</strong>:
-            <a href="https://github.com/vrm-c/vrm-specification/blob/master/samples/Seed-san/vrm/Seed-san.vrm" target="_blank" rel="noopener">vrm-c/vrm-specification</a> —
-            VRM Public License 1.0 (VirtualCast, Inc.)
-          </li>
-          <li>
-            <strong>AliciaSolid (VRM 0.51)</strong>:
-            <a href="https://github.com/vrm-c/UniVRM/blob/master/Tests/Models/Alicia_vrm-0.51/AliciaSolid_vrm-0.51.vrm" target="_blank" rel="noopener">vrm-c/UniVRM</a> —
-            ニコニ立体ちゃんライセンス (DWANGO Co., Ltd.)
-          </li>
-          <li>
-            <strong>CG-CA Gene Light (PMX)</strong>:
-            <a href="https://github.com/mmdagent-ex/gene" target="_blank" rel="noopener">mmdagent-ex/gene</a> —
-            CC-BY 4.0: CG-CA Gene (c) 2023 by Nagoya Institute of Technology, Moonshot R&amp;D Goal 1 Avatar Symbiotic Society
-          </li>
-          <li>
-            <strong>sample_avatar.gltf.json</strong>:
-            本試作で作成した合成 glTF 2.0 / VRM 1.0 スケルトン JSON（再配布可・外部権利なし）
-          </li>
-        </ul>
-      </section>
-    </aside>
+
+        <div id="pipeline-overrides-row" class="p4-pipeline-ov-row" hidden>
+          <label class="toggle">
+            <input id="chk-pipeline-apply-overrides" type="checkbox" checked />
+            パイプライン変換時に現在の SpringBone 上書きを適用
+          </label>
+          <span id="pipeline-overrides-badge" class="badge warn"></span>
+        </div>
+
+        <div id="convert-status" class="status-line">モデルを読み込むと変換を実行できます（Pyodide は初回実行時に Web Worker 上で遅延起動します）。</div>
+
+        <div id="report-container" class="report-container"></div>
+      </div>
+
+      <!-- TAB 2: Phase 2 Individual Stage Execution (All 13 CLI Subcommands) -->
+      <div id="panel-stage" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>個別段の実行（CLI 13 サブコマンド相当）</h2>
+          <span class="badge">Himorogi コア直接実行・JS 変換ロジック不使用</span>
+        </div>
+
+        <div class="stage-exec-controls">
+          <div class="stage-select-col">
+            <div class="stage-select-row">
+              <div class="param-field">
+                <label for="select-stage">サブコマンド選択 (13種):</label>
+                <select id="select-stage"></select>
+              </div>
+              <div class="param-field">
+                <label for="select-stage-source">入力モデル:</label>
+                <select id="select-stage-source">
+                  <option value="before" selected>読込中の元モデル (Before)</option>
+                  <option value="after">直前の変換後モデル (After)</option>
+                </select>
+              </div>
+            </div>
+            <div id="stage-desc" class="preset-desc"></div>
+            <div id="stage-params-form" class="stage-params-form"></div>
+            <div id="stage-cli-preview" class="cli-preview-box mono small"></div>
+          </div>
+
+          <div class="action-col">
+            <label class="toggle" id="wrap-stage-auto-verify">
+              <input id="chk-stage-auto-verify" type="checkbox" checked />
+              変換後に自動 Verify を実行
+            </label>
+            <button id="btn-run-stage" class="primary lg-btn" type="button" disabled>個別段を実行 (Worker)</button>
+            <button id="btn-jump-batch" class="primary lg-btn" type="button" hidden>一括実行 (Batch) タブを開く</button>
+            <button id="btn-download-stage-zip" class="lg-btn" type="button" disabled>個別段 ZIP ダウンロード</button>
+          </div>
+        </div>
+
+        <div id="stage-status" class="status-line">VRM / GLB / glTF JSON モデルを読み込むと個別段を実行できます。</div>
+        <div id="stage-report-container" class="report-container"></div>
+      </div>
+
+      <!-- TAB 3: Phase 2 Lint 21-item Diagnostic Panel -->
+      <div id="panel-lint" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>Lint 品質診断パネル（全 21 項目・重大度・evidence）</h2>
+          <span class="badge">vrm_lint.py 読取専用診断・問題なし項目も全件表示</span>
+        </div>
+
+        <div class="panel-action-bar">
+          <button id="btn-run-lint-current" class="primary" type="button" disabled>読込中モデル (Before) を Lint 診断</button>
+          <button id="btn-run-lint-after" type="button" disabled>変換後モデル (After) を Lint 診断</button>
+          <label class="file-btn">
+            任意のファイル (.vrm / .glb / .gltf / .json) を選んで Lint
+            <input id="input-lint-file" type="file" accept=".vrm,.glb,.gltf,.json" />
+          </label>
+          <button id="btn-download-lint-json" type="button" disabled>Lint レポートダウンロード (ZIP)</button>
+        </div>
+
+        <div id="lint-status" class="status-line">読込中モデルまたは任意の VRM / GLB / glTF JSON ファイルに対して 21 項目の品質診断を実行します。</div>
+        <div id="lint-report-container" class="report-container"></div>
+      </div>
+
+      <!-- TAB 4: Phase 2 Standalone Verify -->
+      <div id="panel-verify" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>Verify 単独実行（任意のファイルに対する参照整合性検証）</h2>
+          <span class="badge">vrm_output_verify.py 読取専用検証</span>
+        </div>
+
+        <div id="verify-drop-zone" class="mini-drop-zone">
+          <div>
+            <strong>任意のファイルをここにドロップして Verify 単独実行</strong>
+            <div class="small muted-txt">対応形式: .vrm / .glb / .gltf / .gltf.json / .json（読込中モデルを変更せず独立して検証できます）</div>
+          </div>
+          <div class="picker-row">
+            <label class="file-btn primary">
+              ファイルを選択して Verify
+              <input id="input-verify-file" type="file" accept=".vrm,.glb,.gltf,.json" />
+            </label>
+            <button id="btn-verify-before" type="button" disabled>読込中 (Before) を Verify</button>
+            <button id="btn-verify-after" type="button" disabled>変換後 (After) を Verify</button>
+            <button id="btn-download-verify-json" type="button" disabled>Verify レポートダウンロード (ZIP)</button>
+          </div>
+        </div>
+
+        <div id="verify-status" class="status-line">任意の VRM / GLB / glTF JSON ファイルをドロップまたは選択して参照整合性を検証できます。</div>
+        <div id="verify-report-container" class="report-container"></div>
+      </div>
+
+      <!-- TAB 5: Phase 2 Batch Execution -->
+      <div id="panel-batch" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>一括実行 (Batch) &amp; 集約レポート</h2>
+          <span class="badge">失敗ファイルがあっても継続・全失敗理由を集約明示 (CLI 踏襲)</span>
+        </div>
+
+        <div id="batch-drop-zone" class="mini-drop-zone">
+          <div>
+            <strong>複数ファイル / フォルダ / ZIP をここにドロップしてバッチキューへ追加</strong>
+            <div class="small muted-txt">対応形式: .vrm / .glb / .gltf / .json / .zip（失敗するファイルが含まれていても最後まで継続します）</div>
+          </div>
+          <div class="picker-row">
+            <label class="file-btn primary">
+              複数ファイルを追加
+              <input id="input-batch-files" type="file" accept=".vrm,.glb,.gltf,.json,.zip" multiple />
+            </label>
+            <label class="file-btn">
+              フォルダを追加
+              <input id="input-batch-folder" type="file" webkitdirectory multiple />
+            </label>
+            <button id="btn-batch-add-samples" type="button">サンプル 3 件を追加</button>
+            <button id="btn-batch-add-broken" type="button">テスト用破損 JSON を追加</button>
+            <button id="btn-batch-clear" type="button">キューを空にする</button>
+          </div>
+        </div>
+
+        <div id="batch-queue-box" class="batch-queue-box">
+          <div class="batch-queue-head">
+            <strong id="batch-queue-title">バッチ対象ファイル: 0 件</strong>
+            <span class="small muted-txt">ファイル名昇順（決定的順序）で処理します</span>
+          </div>
+          <div id="batch-queue-list" class="batch-queue-list"></div>
+        </div>
+
+        <div class="batch-config-row">
+          <div class="batch-config-left">
+            <div class="stage-select-row">
+              <div class="param-field">
+                <label for="select-batch-mode">一括処理モード:</label>
+                <select id="select-batch-mode">
+                  <option value="pipeline" selected>パイプラインプリセット一括適用 (VRM/GLB/JSON)</option>
+                  <option value="stage">個別段一括適用 (12 単一ファイル段)</option>
+                  <option value="convert-batch-json">CLI convert_batch 互換 (シェーダ規則一括 dry-run)</option>
+                </select>
+              </div>
+              <div class="param-field" id="batch-preset-wrap">
+                <label for="select-batch-preset">適用プリセット:</label>
+                <select id="select-batch-preset"></select>
+              </div>
+              <div class="param-field" id="batch-stage-wrap" hidden>
+                <label for="select-batch-stage">適用個別段:</label>
+                <select id="select-batch-stage"></select>
+              </div>
+              <div class="param-field" id="batch-shader-wrap" hidden>
+                <label for="select-batch-shader">変換元シェーダ規則:</label>
+                <select id="select-batch-shader">
+                  <option value="lilToon" selected>lilToon → MToon</option>
+                  <option value="Poiyomi">Poiyomi → MToon</option>
+                  <option value="UTS2">UTS2 → MToon</option>
+                </select>
+              </div>
+            </div>
+            <div id="batch-stage-params" class="stage-params-form" hidden></div>
+          </div>
+
+          <div class="action-col">
+            <label class="toggle">
+              <input id="chk-batch-auto-verify" type="checkbox" checked />
+              出力ファイルに自動 Verify を付与
+            </label>
+            <button id="btn-run-batch" class="primary lg-btn" type="button" disabled>一括実行を開始 (Worker)</button>
+            <button id="btn-download-batch-zip" class="lg-btn" type="button" disabled>一括結果 ZIP ダウンロード</button>
+          </div>
+        </div>
+
+        <div id="batch-status" class="status-line">バッチ対象ファイルを追加すると一括実行できます。</div>
+        <div id="batch-report-container" class="report-container"></div>
+      </div>
+
+      <!-- TAB 6: Phase 2 PMX Terms Dictionary Link -->
+      <div id="panel-dict" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>PMX 規約辞書連携 (<code>pmx_terms_dict_link</code>)</h2>
+          <span class="badge">完全一致 / 正規化一致 / 未知を区別・ゲート verdict は不変</span>
+        </div>
+
+        <div class="dict-toolbar">
+          <div class="dict-active-info">
+            <span class="small muted-txt">現在の照合辞書:</span>
+            <strong id="dict-active-label">内蔵サンプル辞書 (py-core/dict_records_sample.jsonl)</strong>
+          </div>
+          <div class="picker-row">
+            <label class="file-btn">
+              カスタム辞書 (.jsonl / .json) を読込
+              <input id="input-dict-file" type="file" accept=".jsonl,.json,.txt" />
+            </label>
+            <button id="btn-dict-reset" type="button">内蔵サンプル辞書に戻す</button>
+            <button id="btn-dict-rematch-current" class="primary" type="button" disabled>現在の PMX ゲート結果を再照合</button>
+            <button id="btn-dict-demo-3way" type="button">3パターン動作確認 (完全一致 / 正規化一致 / 未知)</button>
+            <label class="file-btn">
+              任意の GateResult JSON を照合
+              <input id="input-dict-gate-json" type="file" accept=".json" />
+            </label>
+          </div>
+        </div>
+
+        <div id="dict-status" class="status-line">PMX モデルを開くと規約ゲート直後に自動で辞書照合結果が表示されます。カスタム辞書の切替や 3 パターン動作確認もここから実行できます。</div>
+        <div id="dict-report-container" class="report-container"></div>
+      </div>﻿
+      <!-- TAB 7: Phase 3 Pose / Motion / VMD & VRMA / Pose Edit / Expressions -->
+      <div id="panel-motion" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>ポーズ・モーション・表情確認 (Phase 3)</h2>
+          <span class="badge">2画面同時同期・VMD/VRMA 読込・一時ポーズ編集・上書き候補記録</span>
+        </div>
+
+        <div class="p3-grid">
+          <!-- Section 0: Verification Preset Motion Collection (8 self-authored keyframe motions) -->
+          <div class="p3-section p3-section-full" id="p3-preset-motions-section">
+            <div class="p3-section-head">
+              <h3>確認用プリセットモーション（揺れもの確認 5本 / 仮想ボーン確認 3本）</h3>
+              <span id="p3-preset-motions-badge" class="badge">定義読込中...</span>
+            </div>
+            <div id="p3-preset-motions-status" class="status-line">presets/motions.json を読み込み中...</div>
+            <div id="p3-preset-motions-container" class="p3-preset-motions-container"></div>
+            <div id="p3-preset-motion-detail" class="p3-preset-detail small muted-txt">
+              プリセットをクリックすると VRM Humanoid に即時適用され、変換前／変換後の2画面同期でループ再生されます（SpringBone 揺れ物理も通常どおり動作）。速度変更・一時停止・フレームシークは上部再生バーで操作できます。
+            </div>
+            <div class="small muted-txt">※ 本プリセットは VRM（1.0 / 0.x）の Humanoid ボーン向けです。PMX 表示への適用は対象外（PMX 側のモーション確認は下の VMD 読込機能をご利用ください）。</div>
+          </div>
+
+          <!-- Section 1: Preset Poses & Built-in Test Motions -->
+          <div class="p3-section">
+            <div class="p3-section-head">
+              <h3>1. プリセットポーズ &amp; テストモーション</h3>
+              <button id="p3-btn-mode-sway" type="button" class="p3-chip-btn active">自動揺れ (Phase 1 互換)</button>
+            </div>
+            <div class="p3-sublabel">静止プリセットポーズ（形・貫通確認用）</div>
+            <div id="p3-preset-pose-grid" class="p3-chip-grid"></div>
+            <div class="p3-sublabel">内蔵テストモーション（腕回し・屈伸・歩行など、揺れと貫通の確認用）</div>
+            <div id="p3-test-motion-grid" class="p3-chip-grid"></div>
+            <div id="p3-pose-purpose" class="p3-purpose-note small muted-txt"></div>
+            <div class="small muted-txt">※ 確認用プリセットモーション集（揺れもの5本＋仮想ボーン3本の自前キーフレーム定義）は上の「確認用プリセットモーション」からワンクリックで2画面同期再生できます。</div>
+          </div>
+
+          <!-- Section 2: User VMD / VRMA Loader -->
+          <div class="p3-section">
+            <div class="p3-section-head">
+              <h3>2. 利用者モーション読込・再生 (VMD / VRMA)</h3>
+              <button id="p3-btn-clear-motion" type="button" disabled>外部モーション解除</button>
+            </div>
+            <div id="p3-motion-drop-zone" class="p3-motion-drop">
+              <div>
+                <strong>ここに .vmd / .vrma をドロップ</strong>
+                <div class="small muted-txt">VRM (1.0 / 0.x) と PMX の両画面へ同期適用（一致・未一致ボーン/モーフ件数を明示）</div>
+              </div>
+              <label class="file-btn primary">
+                VMD / VRMA を選択
+                <input id="p3-input-motion-file" type="file" accept=".vmd,.vrma,.glb,.gltf" />
+              </label>
+            </div>
+            <div id="p3-motion-status" class="status-line">外部モーション未読込 — ローカルの .vmd または .vrma ファイルを読み込んで両画面同期再生できます。</div>
+            <div id="p3-motion-report" class="p3-motion-report"></div>
+          </div>
+
+          <!-- Section 3: Manual Pose Editor (NO save / NO library) -->
+          <div class="p3-section">
+            <div class="p3-section-head">
+              <h3>3. ポーズ編集（揺れもの確認用・一時調整のみ）</h3>
+              <button id="p3-btn-pose-reset-all" type="button">全ポーズ手調整をリセット</button>
+            </div>
+            <div class="small muted-txt">※ 揺れもの・貫通確認のために手足・体幹を一時的に動かせます（ポーズの保存・ライブラリ化は設計仕様により対象外です）。現在のポーズ / モーション / 外部クリップに加算適用されます。</div>
+
+            <div class="p3-pose-controls">
+              <div class="p3-pose-bone-row">
+                <label class="param-field">
+                  <span>対象ボーン:</span>
+                  <select id="p3-select-bone"></select>
+                </label>
+                <div class="btn-row">
+                  <button id="p3-btn-bone-mirror" type="button">左右反転コピー</button>
+                  <button id="p3-btn-bone-reset" type="button">このボーンをリセット</button>
+                </div>
+              </div>
+
+              <div class="p3-slider-grid">
+                <label class="p3-axis-row">
+                  <span class="mono">X (前後屈)</span>
+                  <input id="p3-bone-x" type="range" min="-180" max="180" step="1" value="0" />
+                  <span id="p3-bone-x-val" class="mono small p3-val">0°</span>
+                </label>
+                <label class="p3-axis-row">
+                  <span class="mono">Y (ひねり)</span>
+                  <input id="p3-bone-y" type="range" min="-180" max="180" step="1" value="0" />
+                  <span id="p3-bone-y-val" class="mono small p3-val">0°</span>
+                </label>
+                <label class="p3-axis-row">
+                  <span class="mono">Z (側屈/開閉)</span>
+                  <input id="p3-bone-z" type="range" min="-180" max="180" step="1" value="0" />
+                  <span id="p3-bone-z-val" class="mono small p3-val">0°</span>
+                </label>
+                <label class="p3-axis-row">
+                  <span class="mono">腰高さ Y (m)</span>
+                  <input id="p3-hips-y" type="range" min="-0.8" max="0.6" step="0.01" value="0" />
+                  <span id="p3-hips-y-val" class="mono small p3-val">+0.00m</span>
+                </label>
+              </div>
+              <div class="btn-row">
+                <button id="p3-btn-hips-reset" type="button">腰高さリセット</button>
+              </div>
+              <div id="p3-edited-bones-list" class="p3-edited-list"></div>
+            </div>
+          </div>
+
+          <!-- Section 4: Expressions Preset Playback + Manual Sliders + Overrides Candidate Recording -->
+          <div class="p3-section">
+            <div class="p3-section-head">
+              <h3>4. 表情確認（プリセット一覧再生 + スライダー手調整）</h3>
+              <div class="btn-row">
+                <button id="p3-btn-expr-cycle" type="button">プリセット順番再生</button>
+                <button id="p3-btn-expr-reset" type="button">表情リセット (neutral)</button>
+              </div>
+            </div>
+            <div id="p3-expr-summary" class="small mono muted-txt">Before 表情/モーフ: 0件 | After 表情/モーフ: 0件 | 上書き記録候補: 0件</div>
+
+            <div class="p3-sublabel">プリセット一覧再生（B=Before / A=After の対応有無を表示・クリックで両画面同時再生）</div>
+            <div id="p3-expr-preset-grid" class="p3-expr-preset-grid"></div>
+
+            <div class="p3-expr-filter-row">
+              <label class="inline-field">
+                スライダー表示カテゴリ:
+                <select id="p3-expr-category-filter">
+                  <option value="all" selected>すべて (プリセット + カスタム)</option>
+                  <option value="emotion">感情 (Emotion)</option>
+                  <option value="blink">まばたき (Blink)</option>
+                  <option value="lipSync">リップシンク (LipSync)</option>
+                  <option value="lookAt">視線 (LookAt)</option>
+                  <option value="custom">モデル固有 / カスタム</option>
+                </select>
+              </label>
+            </div>
+            <div id="p3-expr-sliders-list" class="p3-expr-sliders-list"></div>
+
+            <div class="p3-overrides-box">
+              <div class="p3-section-head">
+                <div class="p3-overrides-title">
+                  <strong>上書き JSON 記録候補 (<code>expressions.weight_adjustments</code>)</strong>
+                  <span id="p3-overrides-count" class="badge">記録候補: 0 件</span>
+                </div>
+                <div class="btn-row">
+                  <button id="p3-btn-jump-overrides" type="button">Phase 4 で書き出し</button>
+                  <button id="p3-btn-overrides-clear" type="button" disabled>記録候補をクリア</button>
+                </div>
+              </div>
+              <div id="p3-overrides-list" class="p3-edited-list"></div>
+              <details class="p3-overrides-details">
+                <summary class="small">記録済み上書き JSON 候補プレビュー（Phase 4 タブで <code>himorogi_overrides.json</code> として統合書き出し・インポート往復可能）</summary>
+                <pre id="p3-overrides-preview" class="p3-json-preview"></pre>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 8: Phase 4 SpringBone Classification, Editing & himorogi_overrides Round-Trip -->
+      <div id="panel-springbone" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>揺れもの編集 &amp; 上書き JSON 往復 (Phase 4)</h2>
+          <span class="badge">7カテゴリ色分け・画面/ツリー選択・パラメータ調整・コライダ表示・himorogi_overrides 往復</span>
+        </div>
+
+        <div class="p4-topbar">
+          <label class="inline-field">
+            対象モデル:
+            <select id="p4-select-source">
+              <option value="auto" selected>自動 (変換後 After 優先、未変換時は Before)</option>
+              <option value="before">変換前モデル (Before)</option>
+              <option value="after">変換後モデル (After)</option>
+            </select>
+          </label>
+          <label class="toggle">
+            <input id="p4-chk-show-chains" type="checkbox" />
+            チェーン分類色分け表示 (3D クリック選択有効)
+          </label>
+          <label class="toggle">
+            <input id="p4-chk-show-colliders" type="checkbox" />
+            コライダ表示 ON/OFF
+          </label>
+          <button id="p4-btn-inspect-core" class="primary" type="button" disabled>Pyodide でチェーン分類を解析</button>
+        </div>
+
+        <div id="p4-legend-bar" class="p4-legend-bar" aria-label="7カテゴリ分類凡例"></div>
+        <div id="p4-existing-notice" class="alert-box warn compact-alert" hidden></div>
+        <div id="p4-status" class="status-line">VRM / GLB / glTF JSON を読み込むと 7 カテゴリ分類の色分け表示・チェーン編集・上書き JSON 往復を利用できます。</div>
+
+        <div class="p4-workspace-grid">
+          <!-- Left Column: Bone Hierarchy Tree & Chain List -->
+          <div class="p4-section p4-tree-panel">
+            <div class="p4-section-head">
+              <h3>1. ボーン階層ツリー / 揺れものチェーン</h3>
+              <span id="p4-tree-count" class="badge">0 ノード</span>
+            </div>
+            <div class="p4-tree-toolbar">
+              <div class="p4-mode-pills">
+                <button type="button" class="p4-pill-btn active" data-p4-tree-mode="tree_candidates">揺れもの階層ツリー</button>
+                <button type="button" class="p4-pill-btn" data-p4-tree-mode="tree_all">全ボーン階層</button>
+                <button type="button" class="p4-pill-btn" data-p4-tree-mode="chains">チェーン一覧</button>
+              </div>
+              <input id="p4-tree-search" type="search" class="p4-search-input" placeholder="ボーン名 / カテゴリで検索..." aria-label="ボーン名検索" />
+            </div>
+            <div id="p4-bone-tree" class="p4-bone-tree" role="tree" aria-label="ボーン階層ツリー"></div>
+          </div>
+
+          <!-- Right Column: Selected Chain Reassignment + Parameter Sliders + Worker Apply -->
+          <div class="p4-right-col">
+            <!-- Selected Chain Inspector & Reassignment -->
+            <div class="p4-section">
+              <div class="p4-section-head">
+                <h3>2. 選択チェーンのカテゴリ付け替え・対象外指定</h3>
+                <span class="small muted-txt">3D ビューポートクリック または 左ツリーから選択</span>
+              </div>
+              <div id="p4-selected-summary" class="p4-selected-summary"></div>
+              <div id="p4-selected-detail" class="p4-selected-detail"></div>
+
+              <div class="p4-sublabel">カテゴリ付け替え（7カテゴリ） / 対象外指定 (<code>springbone.chain_overrides</code>)</div>
+              <div id="p4-category-btn-grid" class="p4-category-btn-grid"></div>
+              <div class="btn-row p4-chain-actions">
+                <button id="p4-btn-mark-exclude" type="button" class="p4-exclude-btn" disabled>対象外に指定 (exclude)</button>
+                <button id="p4-btn-reset-chain-override" type="button" disabled>自動判定に戻す</button>
+              </div>
+
+              <div class="p4-sublabel">記録済みチェーン上書き一覧</div>
+              <div id="p4-chain-overrides-chips" class="p4-ov-chips"></div>
+            </div>
+
+            <!-- Parameter Manual Sliders -->
+            <div class="p4-section">
+              <div class="p4-section-head">
+                <h3>3. パラメータ手調整 (<code>springbone.presets</code>)</h3>
+                <div class="btn-row">
+                  <button id="p4-btn-reset-cat-params" type="button">このカテゴリを既定に戻す</button>
+                  <button id="p4-btn-reset-all-params" type="button">全パラメータを既定に戻す</button>
+                </div>
+              </div>
+              <div class="p4-param-cat-row">
+                <span id="p4-param-category-dot" class="p4-color-dot lg"></span>
+                <label class="inline-field">
+                  調整カテゴリ:
+                  <select id="p4-select-param-category"></select>
+                </label>
+                <span class="small muted-txt">スライダー操作は 3D プレビューへ即時反映＋上書き JSON へ記録されます</span>
+              </div>
+              <div id="p4-param-sliders" class="p4-param-sliders"></div>
+            </div>
+
+            <!-- Apply via Pyodide Worker -->
+            <div class="p4-section">
+              <div class="p4-section-head">
+                <h3>4. 上書き適用（Pyodide Worker で SpringBone 再生成 + Verify）</h3>
+              </div>
+              <label class="toggle p4-replace-toggle">
+                <input id="p4-chk-replace-existing" type="checkbox" />
+                既存の <code>VRMC_springBone.springs</code> を置き換えて再生成（既存 SpringBone 付きモデルで付け替え・対象外を反映する Web プレビュー用・コライダ保護）
+              </label>
+              <div class="btn-row p4-apply-actions">
+                <button id="p4-btn-apply-worker" class="primary lg-btn" type="button" disabled>上書きを適用して SpringBone 再生成 (Worker + 自動Verify)</button>
+                <button id="p4-btn-download-zip" class="lg-btn" type="button" disabled>Phase 4 ZIP ダウンロード (VRM + レポート + 上書きJSON)</button>
+              </div>
+              <div id="p4-apply-report" class="p4-apply-report"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Section: himorogi_overrides JSON Export / Import / CLI Validation Round-Trip -->
+        <div class="p4-section p4-overrides-io-section">
+          <div class="p4-section-head">
+            <div class="p4-overrides-head-left">
+              <h3>5. 上書き JSON (<code>himorogi_overrides</code> / <code>schema_version: 1</code>) 書き出し・読み込み往復</h3>
+              <span id="p4-overrides-summary-badge" class="badge">チェーン:0 / パラメータ:0 / 表情:0</span>
+            </div>
+            <button id="p4-btn-clear-all-overrides" type="button">全上書きをクリア</button>
+          </div>
+          <div class="small muted-txt">
+            Phase 4 の揺れもの付け替え・対象外・パラメータ手調整と、Phase 3 の表情スライダー手調整 (<code>expressions.weight_adjustments</code>) を統合して CLI 互換 <code>himorogi_overrides</code> 形式で書き出します。Phase 1 パイプラインの ZIP ダウンロードにも <code>himorogi_overrides.json</code> が自動同梱されます。
+          </div>
+
+          <div class="p4-io-top-row">
+            <label class="p4-desc-field">
+              <span class="small">description (任意メモ):</span>
+              <input id="p4-overrides-description" type="text" placeholder="例: キャラA 前髪硬め・リボン対象外・笑顔0.7" />
+            </label>
+            <div class="btn-row">
+              <button id="p4-btn-export-json" class="primary" type="button">上書き JSON を書き出し (.json)</button>
+              <button id="p4-btn-copy-json" type="button">JSON をコピー</button>
+              <button id="p4-btn-validate-cli" type="button">Pyodide で CLI 互換検証 (himorogi_overrides.py)</button>
+            </div>
+          </div>
+
+          <div id="p4-import-drop-zone" class="mini-drop-zone p4-import-drop">
+            <div>
+              <strong>既存の上書き JSON (<code>himorogi_overrides</code>) を読み込み・適用</strong>
+              <div class="small muted-txt">ここに <code>.json</code> をドロップするかファイル選択すると、<code>himorogi_overrides.py</code> 形式で検証し、チェーン付け替え・対象外・パラメータ・Phase 3 表情スライダーを一括復元します。</div>
+            </div>
+            <label class="file-btn primary">
+              上書き JSON を選択して読込
+              <input id="p4-input-import-json" type="file" accept=".json,application/json" />
+            </label>
+          </div>
+
+          <div id="p4-validation-result" class="p4-validation-result"></div>
+
+          <details class="p3-overrides-details" open>
+            <summary class="small">現在の <code>himorogi_overrides.json</code> ライブプレビュー（CLI 互換 <code>schema_version: 1</code>）</summary>
+            <pre id="p4-overrides-json-preview" class="p3-json-preview p4-json-preview"></pre>
+          </details>
+        </div>
+      </div>
+
+
+      <!-- TAB 9: Phase 5 Display Environment, 3-System Lighting, MToon Material Editor, Metadata & Media Export -->
+      <div id="panel-display" class="ops-panel" role="tabpanel" hidden>
+        <div class="card-header">
+          <h2>表示環境・3体系ライティング・MToon 編集・メタデータ・発信出力 (Phase 5)</h2>
+          <span class="badge ok">PBR / MToon / MMD リグ分離 ・ 高解像度透過PNG ・ mp4/WebM</span>
+        </div>
+
+        <!-- 5.1 Background, Stage Helpers & Optional Diagnostics -->
+        <div class="p5-section">
+          <div class="p5-section-head">
+            <h3>1. 背景変更・ステージ補助・診断表示</h3>
+            <div class="p5-inline-controls">
+              <label class="inline-field">
+                適用先
+                <select id="p5-bg-target">
+                  <option value="both" selected>両画面 (Before + After)</option>
+                  <option value="left">変換前のみ (Before)</option>
+                  <option value="right">変換後のみ (After)</option>
+                </select>
+              </label>
+              <button id="p5-bg-reset" type="button">背景を既定へ戻す</button>
+            </div>
+          </div>
+
+          <div class="p5-bg-grid">
+            <label class="inline-field">
+              背景プリセット
+              <select id="p5-bg-preset"></select>
+            </label>
+            <label class="inline-field">
+              単色カスタム
+              <input id="p5-bg-color" type="color" value="#131722" />
+              <span id="p5-bg-color-hex" class="mono small">#131722</span>
+            </label>
+            <label class="inline-field">
+              グラデーション上
+              <input id="p5-bg-grad-top" type="color" value="#1e293b" />
+            </label>
+            <label class="inline-field">
+              グラデーション下
+              <input id="p5-bg-grad-bottom" type="color" value="#090d16" />
+            </label>
+          </div>
+
+          <div class="p5-helper-row">
+            <label class="toggle"><input id="p5-chk-grid" type="checkbox" checked /> グリッド表示</label>
+            <label class="toggle"><input id="p5-chk-axes" type="checkbox" checked /> 座標軸表示</label>
+            <label class="toggle"><input id="p5-chk-diag-hud" type="checkbox" /> 診断 HUD 表示 (FPS / ポリゴン数)</label>
+          </div>
+          <div id="p5-diag-summary" class="p5-diag-bar"></div>
+        </div>
+
+        <!-- 5.2 Per-Material-System Lighting Rigs (PBR / MToon / MMD) -->
+        <div class="p5-section">
+          <div class="p5-section-head">
+            <h3>2. 3体系分離ライティングリグ（PBR / MToon / MMD）</h3>
+            <div class="p5-inline-controls">
+              <label class="inline-field">
+                適用ペイン
+                <select id="p5-light-target">
+                  <option value="both" selected>両画面 (Before + After)</option>
+                  <option value="left">変換前のみ (Before)</option>
+                  <option value="right">変換後のみ (After)</option>
+                </select>
+              </label>
+              <label class="inline-field">
+                リグ切替モード (VRM用)
+                <select id="p5-light-mode">
+                  <option value="auto" selected>自動判定 (既定: PMX→MMD / MToon→MToon / 素PBR→PBR)</option>
+                  <option value="mtoon">MToon リグを強制 (VRM)</option>
+                  <option value="pbr">PBR + IBL リグを強制 (VRM/glTF)</option>
+                  <option value="mmd">MMD リグでプレビュー</option>
+                </select>
+              </label>
+              <button id="p5-btn-light-reset-all" type="button">全リグを既定へ戻す</button>
+            </div>
+          </div>
+
+          <div class="small muted-txt">
+            SPEC.md 設計方針: 1つのシーンライトを全体系で共用せず、<strong>PBR (IBL本筋)・MToon (three-vrm想定光量)・MMD (平行光≦1.0 / 環境光0 / IBL非適用)</strong> の3リグを分離管理します。PMX 表示ペインは白飛び防止のため常に MMD 専用リグに保護されます。
+          </div>
+
+          <div id="p5-light-profile-bar" class="p5-profile-bar"></div>
+
+          <div class="p5-rigs-grid">
+            <!-- Rig 1: PBR -->
+            <div class="p5-rig-card">
+              <div class="p5-rig-head">
+                <div>
+                  <h4>PBR リグ <span class="badge ok">IBL 本筋</span></h4>
+                  <div class="small muted-txt">glTF / VRM 素 PBR マテリアル用（RoomEnvironment PMREM + キー光）</div>
+                </div>
+                <button id="p5-pbr-reset" type="button" class="small-btn">既定</button>
+              </div>
+              <label class="p5-field">
+                <span>PBR プリセット</span>
+                <select id="p5-pbr-preset"></select>
+              </label>
+              <label class="p5-field">
+                <span>環境マップ (IBL / PMREM)</span>
+                <select id="p5-pbr-ibl-preset"></select>
+              </label>
+              <label class="p5-slider-row">
+                <span>IBL 強度</span>
+                <input id="p5-pbr-ibl-intensity" type="range" min="0" max="2.5" step="0.05" value="1.0" />
+                <span id="p5-pbr-ibl-intensity-val" class="mono small">1.00</span>
+              </label>
+              <label class="p5-slider-row">
+                <span>IBL 回転</span>
+                <input id="p5-pbr-ibl-rot" type="range" min="-180" max="180" step="5" value="0" />
+                <span id="p5-pbr-ibl-rot-val" class="mono small">0°</span>
+              </label>
+              <label class="p5-slider-row">
+                <span>キー光 強度</span>
+                <input id="p5-pbr-key-intensity" type="range" min="0" max="4" step="0.05" value="1.25" />
+                <span id="p5-pbr-key-intensity-val" class="mono small">1.25</span>
+              </label>
+              <label class="p5-color-row">
+                <span>キー光 色</span>
+                <input id="p5-pbr-key-color" type="color" value="#ffffff" />
+              </label>
+              <label class="p5-slider-row">
+                <span>キー 方位角</span>
+                <input id="p5-pbr-key-az" type="range" min="-180" max="180" step="2" value="35" />
+                <span id="p5-pbr-key-az-val" class="mono small">35°</span>
+              </label>
+              <label class="p5-slider-row">
+                <span>キー 仰角</span>
+                <input id="p5-pbr-key-el" type="range" min="-30" max="85" step="2" value="52" />
+                <span id="p5-pbr-key-el-val" class="mono small">52°</span>
+              </label>
+              <label class="p5-slider-row">
+                <span>リム補助 強度</span>
+                <input id="p5-pbr-rim-intensity" type="range" min="0" max="2" step="0.05" value="0.35" />
+                <span id="p5-pbr-rim-intensity-val" class="mono small">0.35</span>
+              </label>
+            </div>
+
+            <!-- Rig 2: MToon -->
+            <div class="p5-rig-card">
+              <div class="p5-rig-head">
+                <div>
+                  <h4>MToon リグ <span class="badge">VRM トゥーン</span></h4>
+                  <div class="small muted-txt">three-vrm MToonNodeMaterial 想定光量（二重構造 VRM の素 PBR 分離対応）</div>
+                </div>
+                <button id="p5-mtoon-reset" type="button" class="small-btn">既定</button>
+              </div>
+              <label class="p5-field">
+                <span>MToon プリセット</span>
+                <select id="p5-mtoon-preset"></select>
+              </label>
+              <label class="p5-slider-row">
+                <span>キー光 強度</span>
+                <input id="p5-mtoon-key-intensity" type="range" min="0" max="4" step="0.05" value="2.2" />
+                <span id="p5-mtoon-key-intensity-val" class="mono small">2.20</span>
+              </label>
+              <label class="p5-color-row">
+                <span>キー光 色</span>
+                <input id="p5-mtoon-key-color" type="color" value="#ffffff" />
+              </label>
+              <label class="p5-slider-row">
+                <span>キー 方位角</span>
+                <input id="p5-mtoon-key-az" type="range" min="-180" max="180" step="2" value="37" />
+                <span id="p5-mtoon-key-az-val" class="mono small">37°</span>
+              </label>
+              <label class="p5-slider-row">
+                <span>キー 仰角</span>
+                <input id="p5-mtoon-key-el" type="range" min="-30" max="85" step="2" value="41" />
+                <span id="p5-mtoon-key-el-val" class="mono small">41°</span>
+              </label>
+              <label class="p5-slider-row">
+                <span>フィル光 強度</span>
+                <input id="p5-mtoon-fill-intensity" type="range" min="0" max="2.5" step="0.05" value="0.7" />
+                <span id="p5-mtoon-fill-intensity-val" class="mono small">0.70</span>
+              </label>
+              <label class="p5-color-row">
+                <span>フィル光 色</span>
+                <input id="p5-mtoon-fill-color" type="color" value="#dce8ff" />
+              </label>
+              <label class="p5-slider-row">
+                <span>半球環境光 (Hemi)</span>
+                <input id="p5-mtoon-hemi-intensity" type="range" min="0" max="2.5" step="0.05" value="0.85" />
+                <span id="p5-mtoon-hemi-intensity-val" class="mono small">0.85</span>
+              </label>
+              <div class="p5-dual-colors">
+                <label class="p5-color-row"><span>天球色</span><input id="p5-mtoon-hemi-sky" type="color" value="#f2f6ff" /></label>
+                <label class="p5-color-row"><span>地面色</span><input id="p5-mtoon-hemi-ground" type="color" value="#262c3a" /></label>
+              </div>
+              <label class="toggle small">
+                <input id="p5-mtoon-dual-pbr-ibl" type="checkbox" checked />
+                二重構造 VRM の素 PBR 部分のみ PBR リグの IBL を個別適用
+              </label>
+            </div>
+
+            <!-- Rig 3: MMD (PMX) -->
+            <div class="p5-rig-card p5-rig-mmd">
+              <div class="p5-rig-head">
+                <div>
+                  <h4>MMD 専用リグ <span class="badge warn">PMX 保護</span></h4>
+                  <div class="small muted-txt">D3D9世代 3色+スフィア+トゥーン前提（平行光≦1.0 / 環境光0 / IBL非適用）</div>
+                </div>
+                <button id="p5-mmd-reset" type="button" class="small-btn">既定</button>
+              </div>
+              <label class="p5-field">
+                <span>MMD プリセット</span>
+                <select id="p5-mmd-preset"></select>
+              </label>
+              <label class="p5-slider-row">
+                <span>平行光 強度 (≦1.0)</span>
+                <input id="p5-mmd-key-intensity" type="range" min="0" max="1.0" step="0.01" value="0.85" />
+                <span id="p5-mmd-key-intensity-val" class="mono small">0.85</span>
+              </label>
+              <label class="p5-color-row">
+                <span>平行光 色</span>
+                <input id="p5-mmd-key-color" type="color" value="#ffffff" />
+              </label>
+              <label class="p5-slider-row">
+                <span>平行光 方位角</span>
+                <input id="p5-mmd-key-az" type="range" min="-180" max="180" step="2" value="30" />
+                <span id="p5-mmd-key-az-val" class="mono small">30°</span>
+              </label>
+              <label class="p5-slider-row">
+                <span>平行光 仰角</span>
+                <input id="p5-mmd-key-el" type="range" min="-30" max="85" step="2" value="45" />
+                <span id="p5-mmd-key-el-val" class="mono small">45°</span>
+              </label>
+              <div class="p5-guard-list small mono">
+                <div>・シーン環境光 / Hemi: <strong>0.00 (固定)</strong> — MMDマテリアル側 ambient で受光</div>
+                <div>・環境マップ (IBL): <strong>OFF (固定)</strong> — MMD には一切効かせない</div>
+                <div>・平行光上限: <strong>1.00 (白飛び防止)</strong> — Phase 1 既定 0.85</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+
+        <!-- 5.3 MToon Material Editor (strictly within MToon scope) -->
+        <div class="p5-section">
+          <div class="p5-section-head">
+            <div class="p5-head-left">
+              <h3>3. マテリアル編集（MToon の範囲内・非破壊表示編集）</h3>
+              <span id="p5-mat-count-badge" class="badge">MToon編集対象: 0 / その他(対象外): 0</span>
+            </div>
+            <div class="p5-inline-controls">
+              <label class="inline-field">
+                対象画面
+                <select id="p5-mat-pane">
+                  <option value="left" selected>変換前 (Before)</option>
+                  <option value="right">変換後 (After)</option>
+                </select>
+              </label>
+              <button id="p5-btn-mat-reset-all" type="button">全 MToon を元値に戻す</button>
+              <button id="p5-btn-mat-export-json" type="button">編集差分 JSON 書き出し</button>
+            </div>
+          </div>
+
+          <div class="small muted-txt">
+            MToon (<code>MToonNodeMaterial</code>) の色・陰・トゥーン境界・リム・MatCap・発光・アウトライン・UVアニメを表示側でリアルタイム調整します（メッシュ・ウェイトや非 MToon マテリアルは対象外）。
+          </div>
+
+          <div class="p5-mat-batch-bar">
+            <span class="small"><strong>全 MToon 一括オフセット:</strong></span>
+            <label class="p5-batch-slider">
+              <span>Shift</span>
+              <input id="p5-mat-batch-shift" type="range" min="-0.5" max="0.5" step="0.02" value="0" />
+              <span id="p5-mat-batch-shift-val" class="mono small">+0.00</span>
+            </label>
+            <label class="p5-batch-slider">
+              <span>Toony</span>
+              <input id="p5-mat-batch-toony" type="range" min="-0.5" max="0.5" step="0.02" value="0" />
+              <span id="p5-mat-batch-toony-val" class="mono small">+0.00</span>
+            </label>
+            <label class="p5-batch-slider">
+              <span>GI Eq</span>
+              <input id="p5-mat-batch-gi" type="range" min="-0.5" max="0.5" step="0.02" value="0" />
+              <span id="p5-mat-batch-gi-val" class="mono small">+0.00</span>
+            </label>
+            <button id="p5-btn-mat-batch-reset" type="button" class="small-btn">一括リセット</button>
+          </div>
+
+          <div class="p5-mat-layout">
+            <div class="p5-mat-sidebar">
+              <input id="p5-mat-search" type="search" placeholder="マテリアル名で絞り込み..." />
+              <div id="p5-mat-list" class="p5-mat-list"></div>
+            </div>
+
+            <div class="p5-mat-inspector">
+              <div id="p5-mat-editor-empty" class="small muted-txt p5-empty-note">
+                左の一覧から MToon マテリアルを選択すると編集パラメータが表示されます。
+              </div>
+              <div id="p5-mat-editor-body" hidden>
+                <div class="p5-mat-editor-head">
+                  <div>
+                    <strong id="p5-mat-selected-name"></strong>
+                    <div id="p5-mat-selected-badges" class="p5-badge-row"></div>
+                  </div>
+                  <button id="p5-btn-mat-reset-one" type="button" class="small-btn">このマテリアルを戻す</button>
+                </div>
+
+                <div class="p5-mat-groups">
+                  <div class="p5-mat-group">
+                    <h5>基本色・シェーディング (Lit / Shade / Toon)</h5>
+                    <div class="p5-dual-colors">
+                      <label class="p5-color-row"><span>ベース色 (Lit)</span><input id="p5-m-color" type="color" value="#ffffff" /></label>
+                      <label class="p5-color-row"><span>陰色 (Shade)</span><input id="p5-m-shade-color" type="color" value="#b3b3b3" /></label>
+                    </div>
+                    <label class="p5-slider-row">
+                      <span>Shading Shift</span>
+                      <input id="p5-m-shift" type="range" min="-1" max="1" step="0.01" value="0" />
+                      <span id="p5-m-shift-val" class="mono small">0.00</span>
+                    </label>
+                    <label class="p5-slider-row">
+                      <span>Shading Toony</span>
+                      <input id="p5-m-toony" type="range" min="0" max="1" step="0.01" value="0.9" />
+                      <span id="p5-m-toony-val" class="mono small">0.90</span>
+                    </label>
+                    <label class="p5-slider-row">
+                      <span>GI Equalization</span>
+                      <input id="p5-m-gi" type="range" min="0" max="1" step="0.01" value="0.9" />
+                      <span id="p5-m-gi-val" class="mono small">0.90</span>
+                    </label>
+                  </div>
+
+                  <div class="p5-mat-group">
+                    <h5>リムライト・MatCap</h5>
+                    <div class="p5-dual-colors">
+                      <label class="p5-color-row"><span>リム色</span><input id="p5-m-rim-color" type="color" value="#000000" /></label>
+                      <label class="p5-color-row"><span>MatCap色</span><input id="p5-m-matcap-color" type="color" value="#ffffff" /></label>
+                    </div>
+                    <label class="p5-slider-row">
+                      <span>Rim Fresnel Power</span>
+                      <input id="p5-m-rim-power" type="range" min="0" max="20" step="0.1" value="5" />
+                      <span id="p5-m-rim-power-val" class="mono small">5.00</span>
+                    </label>
+                    <label class="p5-slider-row">
+                      <span>Rim Lift</span>
+                      <input id="p5-m-rim-lift" type="range" min="0" max="1" step="0.01" value="0" />
+                      <span id="p5-m-rim-lift-val" class="mono small">0.00</span>
+                    </label>
+                    <label class="p5-slider-row">
+                      <span>Rim Lighting Mix</span>
+                      <input id="p5-m-rim-mix" type="range" min="0" max="1" step="0.01" value="1" />
+                      <span id="p5-m-rim-mix-val" class="mono small">1.00</span>
+                    </label>
+                  </div>
+
+                  <div class="p5-mat-group">
+                    <h5>発光・アウトライン</h5>
+                    <label class="p5-color-row"><span>Emissive 色</span><input id="p5-m-emissive-color" type="color" value="#000000" /></label>
+                    <label class="p5-slider-row">
+                      <span>Emissive 強度</span>
+                      <input id="p5-m-emissive-intensity" type="range" min="0" max="5" step="0.05" value="1" />
+                      <span id="p5-m-emissive-intensity-val" class="mono small">1.00</span>
+                    </label>
+                    <div id="p5-m-outline-note" class="small muted-txt"></div>
+                    <label class="p5-slider-row">
+                      <span>Outline 幅</span>
+                      <input id="p5-m-outline-width" type="range" min="0" max="0.05" step="0.0005" value="0" />
+                      <span id="p5-m-outline-width-val" class="mono small">0.0000</span>
+                    </label>
+                    <label class="p5-color-row"><span>Outline 色</span><input id="p5-m-outline-color" type="color" value="#000000" /></label>
+                    <label class="p5-slider-row">
+                      <span>Outline Light Mix</span>
+                      <input id="p5-m-outline-mix" type="range" min="0" max="1" step="0.01" value="1" />
+                      <span id="p5-m-outline-mix-val" class="mono small">1.00</span>
+                    </label>
+                  </div>
+
+                  <div class="p5-mat-group">
+                    <h5>透過・両面・UV アニメーション</h5>
+                    <label class="p5-slider-row">
+                      <span>不透明度 (Opacity)</span>
+                      <input id="p5-m-opacity" type="range" min="0" max="1" step="0.01" value="1" />
+                      <span id="p5-m-opacity-val" class="mono small">1.00</span>
+                    </label>
+                    <label class="toggle small"><input id="p5-m-doublesided" type="checkbox" /> 両面描画 (DoubleSide)</label>
+                    <label class="p5-slider-row">
+                      <span>UV Scroll X</span>
+                      <input id="p5-m-uv-scroll-x" type="range" min="-2" max="2" step="0.05" value="0" />
+                      <span id="p5-m-uv-scroll-x-val" class="mono small">0.00</span>
+                    </label>
+                    <label class="p5-slider-row">
+                      <span>UV Scroll Y</span>
+                      <input id="p5-m-uv-scroll-y" type="range" min="-2" max="2" step="0.05" value="0" />
+                      <span id="p5-m-uv-scroll-y-val" class="mono small">0.00</span>
+                    </label>
+                    <label class="p5-slider-row">
+                      <span>UV Rotation</span>
+                      <input id="p5-m-uv-rot" type="range" min="-2" max="2" step="0.05" value="0" />
+                      <span id="p5-m-uv-rot-val" class="mono small">0.00</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5.4 Model Metadata & Licence Display -->
+        <div class="p5-section">
+          <div class="p5-section-head">
+            <h3>4. メタデータ・ライセンス表示</h3>
+            <div class="p5-inline-controls">
+              <label class="inline-field">
+                表示範囲
+                <select id="p5-meta-pane">
+                  <option value="both" selected>変換前・変換後を並べて表示</option>
+                  <option value="left">変換前のみ (Before)</option>
+                  <option value="right">変換後のみ (After)</option>
+                </select>
+              </label>
+              <button id="p5-btn-meta-refresh" type="button">再読込</button>
+            </div>
+          </div>
+          <div id="p5-meta-container" class="p5-meta-grid"></div>
+        </div>
+
+        <!-- 5.5 Publishing Export: High-Res Transparent PNG Screenshot & MP4/WebM Video -->
+        <div class="p5-section">
+          <div class="p5-section-head">
+            <h3>5. 発信出力（高解像度・透過背景 PNG スクリーンショット / 動画 mp4・WebM）</h3>
+          </div>
+
+          <div class="p5-export-grid">
+            <!-- 5A: Screenshot -->
+            <div class="p5-export-card">
+              <h4>スクリーンショット書き出し（高解像度 PNG）</h4>
+              <div class="p5-export-form">
+                <label class="p5-field">
+                  <span>対象ビューポート</span>
+                  <select id="p5-shot-target">
+                    <option value="left" selected>変換前 (Before)</option>
+                    <option value="right">変換後 (After)</option>
+                    <option value="split">2画面合成 (Before | After)</option>
+                  </select>
+                </label>
+                <label class="p5-field">
+                  <span>解像度プリセット</span>
+                  <select id="p5-shot-preset"></select>
+                </label>
+                <div class="p5-wh-row">
+                  <label class="p5-field"><span>幅 (px)</span><input id="p5-shot-width" type="number" min="256" max="4096" value="1920" /></label>
+                  <label class="p5-field"><span>高さ (px)</span><input id="p5-shot-height" type="number" min="256" max="4096" value="1080" /></label>
+                </div>
+                <div class="p5-checks-col">
+                  <label class="toggle"><input id="p5-shot-transparent" type="checkbox" checked /> 透過背景 PNG で出力 (alpha=0)</label>
+                  <label class="toggle"><input id="p5-shot-hide-helpers" type="checkbox" checked /> グリッド・座標軸を隠して撮影</label>
+                  <label class="toggle"><input id="p5-shot-hide-sb" type="checkbox" checked /> 揺れものデバッグ表示を隠して撮影</label>
+                  <label class="toggle"><input id="p5-shot-labels" type="checkbox" /> Before / After ラベルを重ねる</label>
+                </div>
+                <div class="btn-row">
+                  <button id="p5-btn-take-shot" class="primary" type="button">高解像度 PNG を撮影・保存</button>
+                </div>
+                <div id="p5-shot-status" class="status-line">待機中 — 高解像度（最大 4K）の透過背景 PNG をローカル生成して保存します。</div>
+              </div>
+
+              <div id="p5-shot-preview-wrap" class="p5-preview-wrap" hidden>
+                <div id="p5-shot-preview-meta" class="small"></div>
+                <div class="p5-checkerboard-frame">
+                  <img id="p5-shot-preview-img" alt="撮影プレビュー" />
+                </div>
+                <button id="p5-btn-shot-redownload" type="button" class="small-btn">もう一度 PNG をダウンロード</button>
+              </div>
+            </div>
+
+            <!-- 5B: Video -->
+            <div class="p5-export-card">
+              <h4>動画書き出し（mp4 / WebM）</h4>
+              <div id="p5-vid-caps" class="p5-badge-row"></div>
+              <div class="p5-export-form">
+                <label class="p5-field">
+                  <span>録画対象</span>
+                  <select id="p5-vid-target">
+                    <option value="left" selected>変換前 (Before)</option>
+                    <option value="right">変換後 (After)</option>
+                    <option value="split">2画面比較合成 (Before | After)</option>
+                  </select>
+                </label>
+                <label class="p5-field">
+                  <span>出力形式</span>
+                  <select id="p5-vid-format">
+                    <option value="auto" selected>自動推奨 (MP4 優先 / WebM 自動フォールバック)</option>
+                    <option value="mp4">MP4 (H.264 / video/mp4)</option>
+                    <option value="webm_vp9">WebM (VP9 / video/webm)</option>
+                    <option value="webm_vp8">WebM (VP8 / video/webm)</option>
+                  </select>
+                </label>
+                <label class="p5-field">
+                  <span>解像度</span>
+                  <select id="p5-vid-preset"></select>
+                </label>
+                <div class="p5-wh-row">
+                  <label class="p5-field">
+                    <span>FPS</span>
+                    <select id="p5-vid-fps">
+                      <option value="30" selected>30 fps</option>
+                      <option value="60">60 fps</option>
+                    </select>
+                  </label>
+                  <label class="p5-field">
+                    <span>ビットレート</span>
+                    <select id="p5-vid-bitrate">
+                      <option value="4">4 Mbps</option>
+                      <option value="8" selected>8 Mbps</option>
+                      <option value="14">14 Mbps</option>
+                    </select>
+                  </label>
+                  <label class="p5-field">
+                    <span>録画時間</span>
+                    <select id="p5-vid-duration">
+                      <option value="0" selected>手動停止</option>
+                      <option value="3">3 秒 (自動停止)</option>
+                      <option value="5">5 秒 (自動停止)</option>
+                      <option value="10">10 秒 (自動停止)</option>
+                      <option value="loop">現在モーション 1 ループ</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="p5-checks-col">
+                  <label class="toggle"><input id="p5-vid-hide-helpers" type="checkbox" checked /> グリッド・座標軸を隠して録画</label>
+                  <label class="toggle"><input id="p5-vid-hide-sb" type="checkbox" checked /> 揺れものデバッグ表示を隠して録画</label>
+                  <label class="toggle"><input id="p5-vid-labels" type="checkbox" checked /> Before / After ラベルを表示</label>
+                  <label class="toggle"><input id="p5-vid-rewind" type="checkbox" checked /> 録画開始時に先頭フレームから自動再生</label>
+                </div>
+                <div class="btn-row">
+                  <button id="p5-btn-vid-start" class="primary" type="button">録画開始</button>
+                  <button id="p5-btn-vid-stop" type="button" disabled>録画停止・保存</button>
+                </div>
+                <div id="p5-vid-status" class="status-line">待機中 — ブラウザ内 MediaRecorder でローカル録画します（サーバー送信なし）。</div>
+              </div>
+
+              <div id="p5-vid-preview-wrap" class="p5-preview-wrap" hidden>
+                <div id="p5-vid-preview-meta" class="small"></div>
+                <video id="p5-vid-preview" class="p5-video-preview" controls loop muted playsinline></video>
+                <button id="p5-btn-vid-download" type="button" class="small-btn">もう一度動画をダウンロード</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
   </main>
+
+  <footer class="app-footer">
+    <div class="footer-title">サンプルモデルの出所・ライセンス（バイナリは再配布せず実行時に公式リポジトリ CDN から取得）</div>
+    <ul class="credit-list">
+      <li><strong>Seed-san (VRM 1.0)</strong>: <a href="https://github.com/vrm-c/vrm-specification/blob/master/samples/Seed-san/vrm/Seed-san.vrm" target="_blank" rel="noopener noreferrer">vrm-c/vrm-specification</a> — VRM Public License 1.0 (VirtualCast, Inc.)</li>
+      <li><strong>AliciaSolid (VRM 0.x / 0.51)</strong>: <a href="https://github.com/vrm-c/UniVRM/blob/master/Tests/Models/Alicia_vrm-0.51/AliciaSolid_vrm-0.51.vrm" target="_blank" rel="noopener noreferrer">vrm-c/UniVRM</a> — ニコニ立体ちゃんライセンス (DWANGO Co., Ltd.)</li>
+      <li><strong>CG-CA Gene Light (PMX)</strong>: <a href="https://github.com/mmdagent-ex/gene" target="_blank" rel="noopener noreferrer">mmdagent-ex/gene</a> — CC-BY 4.0, CG-CA Gene (c) 2023 Nagoya Institute of Technology, Moonshot R&amp;D Goal 1 Avatar Symbiotic Society</li>
+      <li><strong>HimorogiSyntheticSample (glTF JSON)</strong>: ローカル同梱オリジナル合成データ (<code>./samples/sample_avatar.gltf.json</code>)</li>
+    </ul>
+    <div class="footer-note">
+      ローカルファイル処理専用・サーバー送信なし / 固定バージョン: three@0.186.0 (r186), @pixiv/three-vrm@3.6.1, @pixiv/three-vrm-animation@3.6.1, mmd-parser@1.1.4, @takahirox/three-mmd@0.1.4, pyodide@314.0.8
+    </div>
+  </footer>
 
   <script type="module" src="./main.js"></script>
 </body>

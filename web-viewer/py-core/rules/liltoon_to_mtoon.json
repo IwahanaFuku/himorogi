@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "source_shader": "lilToon",
+  "target_shader": "MToon",
+  "target_spec": "VRMC_materials_mtoon",
+  "description": "Minimal conversion rules from lilToon to MToon (glTF 2.0 / VRMC_materials_mtoon). Only properties with verified public names and semantics are included.",
+  "rules": [
+    {
+      "source": "_MainTex",
+      "target": "baseColorTexture",
+      "transform": "copy",
+      "note": "Main albedo texture reference (glTF textureInfo or index); copied as-is without reading image data."
+    },
+    {
+      "source": "_Color",
+      "target": "baseColorFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 4,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "lilToon [lilHDR] RGBA tint color clamped to glTF baseColorFactor RGBA [0.0, 1.0]."
+    },
+    {
+      "source": "_Cutoff",
+      "target": "alphaCutoff",
+      "transform": "numeric",
+      "params": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "note": "Alpha cutoff threshold clamped to glTF alphaCutoff range [0.0, 1.0]."
+    },
+    {
+      "source": "_BumpMap",
+      "target": "normalTexture",
+      "transform": "copy",
+      "note": "Normal map texture reference; copied as-is."
+    },
+    {
+      "source": "_BumpScale",
+      "target": "normalTextureScale",
+      "transform": "numeric",
+      "params": {
+        "min": 0.0,
+        "max": 10.0
+      },
+      "note": "Normal map scale clamped to non-negative [0.0, 10.0] for glTF normalTexture.scale."
+    },
+    {
+      "source": "_ShadowColor",
+      "target": "shadeColorFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 3,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "lilToon 1st shadow RGBA color converted to VRMC_materials_mtoon shadeColorFactor RGB [0.0, 1.0] (alpha dropped)."
+    },
+    {
+      "source": "_ShadowColorTex",
+      "target": "shadeMultiplyTexture",
+      "transform": "copy",
+      "note": "1st shadow multiply texture reference mapped to VRMC_materials_mtoon shadeMultiplyTexture."
+    },
+    {
+      "source": "_EmissionMap",
+      "target": "emissiveTexture",
+      "transform": "copy",
+      "note": "Emission texture reference mapped to glTF emissiveTexture."
+    },
+    {
+      "source": "_EmissionColor",
+      "target": "emissiveFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 3,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "lilToon HDR RGBA emission color converted to glTF emissiveFactor RGB [0.0, 1.0] (alpha dropped, HDR clamped)."
+    },
+    {
+      "source": "_OutlineWidth",
+      "target": "outlineWidthFactor",
+      "transform": "numeric",
+      "params": {
+        "scale": 0.01,
+        "offset": 0.0,
+        "min": 0.0,
+        "max": 0.05
+      },
+      "note": "lilToon _OutlineWidth scaled by 0.01 to approximate MToon worldCoordinates meters, clamped to [0.0, 0.05]."
+    },
+    {
+      "source": "_OutlineColor",
+      "target": "outlineColorFactor",
+      "transform": "color",
+      "params": {
+        "output_channels": 3,
+        "clamp": [0.0, 1.0],
+        "srgb_to_linear": false
+      },
+      "note": "lilToon RGBA outline color converted to VRMC_materials_mtoon outlineColorFactor RGB [0.0, 1.0] (alpha dropped)."
+    },
+    {
+      "source": "_MatCapTex",
+      "target": "matcapTexture",
+      "transform": "copy",
+      "note": "MatCap texture reference mapped to VRMC_materials_mtoon matcapTexture."
+    },
+    {
+      "source": "_UseAudioLink",
+      "target": null,
+      "transform": "drop",
+      "reason": "VRChat AudioLink integration is not supported in standard MToon / VRM."
+    },
+    {
+      "source": "_UseGlitter",
+      "target": null,
+      "transform": "drop",
+      "reason": "lilToon Glitter particle effect has no equivalent in standard MToon / VRM."
+    }
+  ]
+}

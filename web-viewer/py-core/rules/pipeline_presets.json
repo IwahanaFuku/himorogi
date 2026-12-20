@@ -1,0 +1,283 @@
+{
+  "schema_version": 1,
+  "description": "External preset definitions for Himorogi multi-stage glTF/VRM conversion pipelines. Edit stage sequences and per-stage options here without modifying Python source code.",
+  "presets": {
+    "default": {
+      "description": "Standard VRM 1.0 rig, secondary physics, skirt collider, and auto-annotation trial pipeline (lint -> twist -> springbone -> skirt-collider -> annotate).",
+      "stages": [
+        {
+          "stage": "lint",
+          "description": "Baseline read-only quality diagnostics before conversion.",
+          "options": {
+            "fail_on_error": false
+          }
+        },
+        {
+          "stage": "twist",
+          "description": "Synthesize forearm virtual twist bones and VRMC_node_constraint roll drives.",
+          "options": {
+            "chains": ["forearm"],
+            "twist_count": 2,
+            "emit_constraints": true,
+            "interpolation": "smoothstep"
+          }
+        },
+        {
+          "stage": "springbone",
+          "description": "Auto-generate VRMC_springBone springs for hair, skirt, and accessory chains.",
+          "options": {}
+        },
+        {
+          "stage": "skirt-collider",
+          "description": "Generate leg-interference-aware VRMC_springBone skirt colliders.",
+          "options": {}
+        },
+        {
+          "stage": "annotate",
+          "description": "Auto-generate VRMC_vrm firstPerson meshAnnotations and body colliders.",
+          "options": {
+            "generate_first_person": true,
+            "generate_colliders": true
+          }
+        }
+      ]
+    },
+    "vrm1-rig-verified": {
+      "description": "Standard VRM 1.0 rig/physics/annotation pipeline followed by post-conversion reference integrity verification.",
+      "stages": [
+        {
+          "stage": "lint",
+          "options": {
+            "fail_on_error": false
+          }
+        },
+        {
+          "stage": "twist",
+          "options": {
+            "chains": ["forearm"],
+            "twist_count": 2,
+            "emit_constraints": true,
+            "interpolation": "smoothstep"
+          }
+        },
+        {
+          "stage": "springbone",
+          "options": {}
+        },
+        {
+          "stage": "skirt-collider",
+          "options": {}
+        },
+        {
+          "stage": "annotate",
+          "options": {
+            "generate_first_person": true,
+            "generate_colliders": true
+          }
+        },
+        {
+          "stage": "verify",
+          "description": "Verify glTF/VRM reference integrity after all conversion stages.",
+          "options": {
+            "fail_on_issue": true
+          }
+        }
+      ]
+    },
+    "full-vrm1": {
+      "description": "End-to-end VRM 1.0 trial-run pipeline: baseline lint, lilToon/PBR material conversion, expression mapping and synthesis, twist bones, SpringBone, skirt colliders, auto-annotation, and final reference verification.",
+      "stages": [
+        {
+          "stage": "lint",
+          "options": {
+            "fail_on_error": false
+          }
+        },
+        {
+          "stage": "convert",
+          "description": "Convert lilToon materials using the external rule table.",
+          "options": {
+            "source_shader": "lilToon",
+            "target_shader": "MToon"
+          }
+        },
+        {
+          "stage": "mtoon",
+          "description": "Convert remaining standard PBR materials to VRM 1.0 MToon.",
+          "options": {}
+        },
+        {
+          "stage": "expressions",
+          "description": "Auto-map morph targets to VRM 1.0 expression presets.",
+          "options": {}
+        },
+        {
+          "stage": "expression-fill",
+          "description": "Synthesize missing VRM 1.0 expression presets using the prior expressions report.",
+          "options": {
+            "use_previous_mapping_report": true
+          }
+        },
+        {
+          "stage": "twist",
+          "options": {
+            "chains": ["forearm"],
+            "twist_count": 2,
+            "emit_constraints": true,
+            "interpolation": "smoothstep"
+          }
+        },
+        {
+          "stage": "springbone",
+          "options": {}
+        },
+        {
+          "stage": "skirt-collider",
+          "options": {}
+        },
+        {
+          "stage": "annotate",
+          "options": {
+            "generate_first_person": true,
+            "generate_colliders": true
+          }
+        },
+        {
+          "stage": "verify",
+          "options": {
+            "fail_on_issue": true
+          }
+        }
+      ]
+    },
+    "vrm1-materials-and-expressions": {
+      "description": "Material conversion and VRM 1.0 expression mapping/synthesis pipeline for avatars without full rig processing.",
+      "stages": [
+        {
+          "stage": "lint",
+          "options": {
+            "fail_on_error": false
+          }
+        },
+        {
+          "stage": "convert",
+          "options": {
+            "source_shader": "lilToon",
+            "target_shader": "MToon"
+          }
+        },
+        {
+          "stage": "mtoon",
+          "options": {}
+        },
+        {
+          "stage": "expressions",
+          "options": {}
+        },
+        {
+          "stage": "expression-fill",
+          "options": {
+            "use_previous_mapping_report": true
+          }
+        },
+        {
+          "stage": "verify",
+          "options": {
+            "fail_on_issue": true
+          }
+        }
+      ]
+    },
+    "vrm0-to-vrm1-full": {
+      "description": "Upgrade VRM 0.x to VRM 1.0, then apply VRM 1.0 MToon, expressions, SpringBone, skirt colliders, auto-annotation, and reference verification.",
+      "stages": [
+        {
+          "stage": "lint",
+          "options": {
+            "fail_on_error": false
+          }
+        },
+        {
+          "stage": "version",
+          "description": "Convert VRM 0.x extensions to VRM 1.0.",
+          "options": {
+            "target_version": "1.0"
+          }
+        },
+        {
+          "stage": "mtoon",
+          "options": {}
+        },
+        {
+          "stage": "expressions",
+          "options": {}
+        },
+        {
+          "stage": "expression-fill",
+          "options": {
+            "use_previous_mapping_report": true
+          }
+        },
+        {
+          "stage": "springbone",
+          "options": {}
+        },
+        {
+          "stage": "skirt-collider",
+          "options": {}
+        },
+        {
+          "stage": "annotate",
+          "options": {
+            "generate_first_person": true,
+            "generate_colliders": true
+          }
+        },
+        {
+          "stage": "verify",
+          "options": {
+            "fail_on_issue": true
+          }
+        }
+      ]
+    },
+    "vrm0-expressions": {
+      "description": "VRM 0.x BlendShapeMaster expression auto-mapping with baseline lint and reference verification.",
+      "stages": [
+        {
+          "stage": "lint",
+          "options": {
+            "fail_on_error": false
+          }
+        },
+        {
+          "stage": "expressions-v0",
+          "options": {}
+        },
+        {
+          "stage": "verify",
+          "options": {
+            "fail_on_issue": true
+          }
+        }
+      ]
+    },
+    "qa-readonly": {
+      "description": "Read-only quality lint (strict on errors) and post-conversion reference integrity verification.",
+      "stages": [
+        {
+          "stage": "lint",
+          "options": {
+            "fail_on_error": true
+          }
+        },
+        {
+          "stage": "verify",
+          "options": {
+            "fail_on_issue": true
+          }
+        }
+      ]
+    }
+  }
+}

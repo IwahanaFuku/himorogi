@@ -1,0 +1,393 @@
+{
+  "schema_version": 1,
+  "target_spec": "VRMC_vrm",
+  "spec_version": "1.0",
+  "description": "External synthesis rules for filling missing VRM 1.0 expression presets by combining existing morph target bindings (weighted references only; no new morph geometry). Designed to be extended via OSS pull requests.",
+  "target_presets": [
+    "happy",
+    "angry",
+    "sad",
+    "relaxed",
+    "surprised",
+    "neutral",
+    "blink",
+    "blinkLeft",
+    "blinkRight",
+    "lookUp",
+    "lookDown",
+    "lookLeft",
+    "lookRight",
+    "aa",
+    "ih",
+    "ou",
+    "ee",
+    "oh"
+  ],
+  "rules": [
+    {
+      "id": "blink_from_left_right_presets",
+      "target_preset": "blink",
+      "priority": 100,
+      "source_kind": "presets",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "sources": [
+        {
+          "role": "left",
+          "preset": "blinkLeft",
+          "weight": 1.0
+        },
+        {
+          "role": "right",
+          "preset": "blinkRight",
+          "weight": 1.0
+        }
+      ],
+      "rationale": "Left and right eyelid morphs deform disjoint vertex regions; combining blinkLeft (1.0) and blinkRight (1.0) reproduces full bilateral eye closure without half-closing either eye."
+    },
+    {
+      "id": "blink_from_left_right_morphs",
+      "target_preset": "blink",
+      "priority": 90,
+      "source_kind": "morphs",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "require_same_node": true,
+      "sources": [
+        {
+          "role": "left",
+          "weight": 1.0,
+          "exact": [
+            "blinkleft",
+            "blink_left",
+            "blink_l",
+            "eyeblinkleft",
+            "eye_blink_left",
+            "eyeblink_l",
+            "eye_blink_l",
+            "eyecloseleft",
+            "eye_close_left",
+            "eye_close_l",
+            "fcl_eye_close_l",
+            "winkleft",
+            "wink_left",
+            "wink_l",
+            "exp_blink_l",
+            "exp_blinkleft",
+            "まばたき左",
+            "左まばたき",
+            "瞬き左",
+            "左瞬き",
+            "左目閉じ",
+            "目閉じ左",
+            "ウィンク左",
+            "ウインク左",
+            "左ウィンク",
+            "左ウインク"
+          ],
+          "exclude_substrings": ["right", "右"],
+          "exclude_tokens": ["r"]
+        },
+        {
+          "role": "right",
+          "weight": 1.0,
+          "exact": [
+            "blinkright",
+            "blink_right",
+            "blink_r",
+            "eyeblinkright",
+            "eye_blink_right",
+            "eyeblink_r",
+            "eye_blink_r",
+            "eyecloseright",
+            "eye_close_right",
+            "eye_close_r",
+            "fcl_eye_close_r",
+            "winkright",
+            "wink_right",
+            "wink_r",
+            "exp_blink_r",
+            "exp_blinkright",
+            "まばたき右",
+            "右まばたき",
+            "瞬き右",
+            "右瞬き",
+            "右目閉じ",
+            "目閉じ右",
+            "ウィンク右",
+            "ウインク右",
+            "右ウィンク",
+            "右ウインク"
+          ],
+          "exclude_substrings": ["left", "左"],
+          "exclude_tokens": ["l"]
+        }
+      ],
+      "rationale": "Fallback bilateral blink synthesis directly from matched left/right blink morph targets (1.0 + 1.0) when blinkLeft/blinkRight presets are not pre-assigned."
+    },
+    {
+      "id": "look_up_from_left_right_morphs",
+      "target_preset": "lookUp",
+      "priority": 90,
+      "source_kind": "morphs",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "require_same_node": true,
+      "sources": [
+        {
+          "role": "left",
+          "weight": 1.0,
+          "exact": [
+            "eyelookupleft",
+            "eye_look_up_left",
+            "eyelookup_l",
+            "eye_look_up_l",
+            "lookupleft",
+            "look_up_left",
+            "lookup_l",
+            "look_up_l",
+            "gazeupleft",
+            "gaze_up_left",
+            "目線上左",
+            "視線上左",
+            "左目上",
+            "左目上見"
+          ],
+          "exclude_substrings": ["right", "down", "右", "下"],
+          "exclude_tokens": ["r"]
+        },
+        {
+          "role": "right",
+          "weight": 1.0,
+          "exact": [
+            "eyelookupright",
+            "eye_look_up_right",
+            "eyelookup_r",
+            "eye_look_up_r",
+            "lookupright",
+            "look_up_right",
+            "lookup_r",
+            "look_up_r",
+            "gazeupright",
+            "gaze_up_right",
+            "目線上右",
+            "視線上右",
+            "右目上",
+            "右目上見"
+          ],
+          "exclude_substrings": ["left", "down", "左", "下"],
+          "exclude_tokens": ["l"]
+        }
+      ],
+      "rationale": "Left and right eye upward-gaze morphs deform disjoint eye meshes/regions; summing both at 1.0 reproduces bilateral lookUp."
+    },
+    {
+      "id": "look_down_from_left_right_morphs",
+      "target_preset": "lookDown",
+      "priority": 90,
+      "source_kind": "morphs",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "require_same_node": true,
+      "sources": [
+        {
+          "role": "left",
+          "weight": 1.0,
+          "exact": [
+            "eyelookdownleft",
+            "eye_look_down_left",
+            "eyelookdown_l",
+            "eye_look_down_l",
+            "lookdownleft",
+            "look_down_left",
+            "lookdown_l",
+            "look_down_l",
+            "gazedownleft",
+            "gaze_down_left",
+            "目線下左",
+            "視線下左",
+            "左目下",
+            "左目下見"
+          ],
+          "exclude_substrings": ["right", "up", "右", "上"],
+          "exclude_tokens": ["r"]
+        },
+        {
+          "role": "right",
+          "weight": 1.0,
+          "exact": [
+            "eyelookdownright",
+            "eye_look_down_right",
+            "eyelookdown_r",
+            "eye_look_down_r",
+            "lookdownright",
+            "look_down_right",
+            "lookdown_r",
+            "look_down_r",
+            "gazedownright",
+            "gaze_down_right",
+            "目線下右",
+            "視線下右",
+            "右目下",
+            "右目下見"
+          ],
+          "exclude_substrings": ["left", "up", "左", "上"],
+          "exclude_tokens": ["l"]
+        }
+      ],
+      "rationale": "Left and right eye downward-gaze morphs deform disjoint eye meshes/regions; summing both at 1.0 reproduces bilateral lookDown."
+    },
+    {
+      "id": "look_left_from_arkit_eye_morphs",
+      "target_preset": "lookLeft",
+      "priority": 95,
+      "source_kind": "morphs",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "require_same_node": true,
+      "sources": [
+        {
+          "role": "left_eye_out",
+          "weight": 1.0,
+          "exact": [
+            "eyelookoutleft",
+            "eye_look_out_left",
+            "eyelookout_l",
+            "eye_look_out_l"
+          ],
+          "exclude_substrings": ["right", "右"],
+          "exclude_tokens": ["r", "in"]
+        },
+        {
+          "role": "right_eye_in",
+          "weight": 1.0,
+          "exact": [
+            "eyelookinright",
+            "eye_look_in_right",
+            "eyelookin_r",
+            "eye_look_in_r"
+          ],
+          "exclude_substrings": ["left", "左"],
+          "exclude_tokens": ["l", "out"]
+        }
+      ],
+      "rationale": "Character's leftward conjugate gaze moves the left eye outward (eyeLookOutLeft) and the right eye inward (eyeLookInRight); summing both disjoint eye morphs at 1.0 reproduces lookLeft."
+    },
+    {
+      "id": "look_left_from_left_right_morphs",
+      "target_preset": "lookLeft",
+      "priority": 85,
+      "source_kind": "morphs",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "require_same_node": true,
+      "sources": [
+        {
+          "role": "left_eye",
+          "weight": 1.0,
+          "exact": [
+            "eyelookleft_l",
+            "eye_look_left_l",
+            "lookleft_l",
+            "look_left_l",
+            "左目左見",
+            "目線左_左目"
+          ],
+          "exclude_substrings": ["right", "右"],
+          "exclude_tokens": ["r"]
+        },
+        {
+          "role": "right_eye",
+          "weight": 1.0,
+          "exact": [
+            "eyelookleft_r",
+            "eye_look_left_r",
+            "lookleft_r",
+            "look_left_r",
+            "右目左見",
+            "目線左_右目"
+          ],
+          "exclude_substrings": [],
+          "exclude_tokens": []
+        }
+      ],
+      "rationale": "Combines separate left-eye and right-eye leftward-gaze morphs at 1.0 + 1.0 to form bilateral lookLeft."
+    },
+    {
+      "id": "look_right_from_arkit_eye_morphs",
+      "target_preset": "lookRight",
+      "priority": 95,
+      "source_kind": "morphs",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "require_same_node": true,
+      "sources": [
+        {
+          "role": "left_eye_in",
+          "weight": 1.0,
+          "exact": [
+            "eyelookinleft",
+            "eye_look_in_left",
+            "eyelookin_l",
+            "eye_look_in_l"
+          ],
+          "exclude_substrings": ["right", "右"],
+          "exclude_tokens": ["r", "out"]
+        },
+        {
+          "role": "right_eye_out",
+          "weight": 1.0,
+          "exact": [
+            "eyelookoutright",
+            "eye_look_out_right",
+            "eyelookout_r",
+            "eye_look_out_r"
+          ],
+          "exclude_substrings": ["left", "左"],
+          "exclude_tokens": ["l", "in"]
+        }
+      ],
+      "rationale": "Character's rightward conjugate gaze moves the left eye inward (eyeLookInLeft) and the right eye outward (eyeLookOutRight); summing both disjoint eye morphs at 1.0 reproduces lookRight."
+    },
+    {
+      "id": "look_right_from_left_right_morphs",
+      "target_preset": "lookRight",
+      "priority": 85,
+      "source_kind": "morphs",
+      "combine_mode": "sum",
+      "require_distinct_morphs": true,
+      "require_same_node": true,
+      "sources": [
+        {
+          "role": "left_eye",
+          "weight": 1.0,
+          "exact": [
+            "eyelookright_l",
+            "eye_look_right_l",
+            "lookright_l",
+            "look_right_l",
+            "左目右見",
+            "目線右_左目"
+          ],
+          "exclude_substrings": [],
+          "exclude_tokens": []
+        },
+        {
+          "role": "right_eye",
+          "weight": 1.0,
+          "exact": [
+            "eyelookright_r",
+            "eye_look_right_r",
+            "lookright_r",
+            "look_right_r",
+            "右目右見",
+            "目線右_右目"
+          ],
+          "exclude_substrings": ["left", "左"],
+          "exclude_tokens": ["l"]
+        }
+      ],
+      "rationale": "Combines separate left-eye and right-eye rightward-gaze morphs at 1.0 + 1.0 to form bilateral lookRight."
+    }
+  ]
+}
