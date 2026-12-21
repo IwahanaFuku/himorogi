@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "description": "External filename patterns for identifying bundled readme / terms files alongside PMX models.",
+  "case_insensitive": true,
+  "allowed_extensions": [
+    ".txt",
+    ".md",
+    ".markdown",
+    ".rst",
+    ".text"
+  ],
+  "extensionless_names": [
+    "readme",
+    "read_me",
+    "read-me",
+    "license",
+    "licence",
+    "terms",
+    "eula",
+    "notice"
+  ],
+  "name_glob_patterns": [
+    "*readme*",
+    "*read_me*",
+    "*read-me*",
+    "*リードミー*",
+    "*りーどみー*",
+    "*お読みください*",
+    "*およみください*",
+    "*規約*",
+    "*利用条件*",
+    "*使用条件*",
+    "*terms*",
+    "*license*",
+    "*licence*",
+    "*eula*",
+    "*rules*",
+    "*rule*"
+  ],
+  "exclude_glob_patterns": [
+    "*.pmx",
+    "*.pmd",
+    "*.vrm",
+    "*.png",
+    "*.jpg",
+    "*.jpeg",
+    "*.bmp",
+    "*.tga",
+    "*.dds",
+    "*.sph",
+    "*.spa",
+    "*.fx",
+    "*.vmd",
+    "*.vpd",
+    "*.zip",
+    "*.7z",
+    "*.rar"
+  ]
+}

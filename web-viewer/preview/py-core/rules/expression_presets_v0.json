@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "target_spec": "VRM",
+  "spec_version": "0.0",
+  "source_dictionary": "expression_presets.json",
+  "description": "External VRM 1.0 to VRM 0.x BlendShapeMaster preset mapping table. Reuses rules/expression_presets.json for morph name matching and confidence scoring. Presets whose meaning differs between VRM 1.0 and VRM 0.x (e.g. relaxed vs Fun) or that have no standard VRM 0.x preset (e.g. surprised) are intentionally omitted from auto-mapping and declared explicitly under unmapped_presets.",
+  "vrm0_presets": {
+    "joy": {
+      "name": "Joy",
+      "category": "emotion",
+      "note": "VRM 0.x Joy preset (mapped from VRM 1.0 happy)."
+    },
+    "angry": {
+      "name": "Angry",
+      "category": "emotion",
+      "note": "VRM 0.x Angry preset (mapped from VRM 1.0 angry)."
+    },
+    "sorrow": {
+      "name": "Sorrow",
+      "category": "emotion",
+      "note": "VRM 0.x Sorrow preset (mapped from VRM 1.0 sad)."
+    },
+    "fun": {
+      "name": "Fun",
+      "category": "emotion",
+      "note": "VRM 0.x Fun preset (enjoyment/pleasantness). Intentionally NOT auto-mapped from VRM 1.0 relaxed because their meanings differ."
+    },
+    "neutral": {
+      "name": "Neutral",
+      "category": "emotion",
+      "note": "VRM 0.x Neutral preset (mapped from VRM 1.0 neutral)."
+    },
+    "blink": {
+      "name": "Blink",
+      "category": "blink",
+      "note": "VRM 0.x Blink preset (mapped from VRM 1.0 blink)."
+    },
+    "blink_l": {
+      "name": "Blink_L",
+      "category": "blink",
+      "note": "VRM 0.x Blink_L preset (mapped from VRM 1.0 blinkLeft)."
+    },
+    "blink_r": {
+      "name": "Blink_R",
+      "category": "blink",
+      "note": "VRM 0.x Blink_R preset (mapped from VRM 1.0 blinkRight)."
+    },
+    "lookup": {
+      "name": "LookUp",
+      "category": "lookAt",
+      "note": "VRM 0.x LookUp preset (mapped from VRM 1.0 lookUp)."
+    },
+    "lookdown": {
+      "name": "LookDown",
+      "category": "lookAt",
+      "note": "VRM 0.x LookDown preset (mapped from VRM 1.0 lookDown)."
+    },
+    "lookleft": {
+      "name": "LookLeft",
+      "category": "lookAt",
+      "note": "VRM 0.x LookLeft preset (mapped from VRM 1.0 lookLeft)."
+    },
+    "lookright": {
+      "name": "LookRight",
+      "category": "lookAt",
+      "note": "VRM 0.x LookRight preset (mapped from VRM 1.0 lookRight)."
+    },
+    "a": {
+      "name": "A",
+      "category": "lipSync",
+      "note": "VRM 0.x lip-sync vowel A preset (mapped from VRM 1.0 aa)."
+    },
+    "i": {
+      "name": "I",
+      "category": "lipSync",
+      "note": "VRM 0.x lip-sync vowel I preset (mapped from VRM 1.0 ih)."
+    },
+    "u": {
+      "name": "U",
+      "category": "lipSync",
+      "note": "VRM 0.x lip-sync vowel U preset (mapped from VRM 1.0 ou)."
+    },
+    "e": {
+      "name": "E",
+      "category": "lipSync",
+      "note": "VRM 0.x lip-sync vowel E preset (mapped from VRM 1.0 ee)."
+    },
+    "o": {
+      "name": "O",
+      "category": "lipSync",
+      "note": "VRM 0.x lip-sync vowel O preset (mapped from VRM 1.0 oh)."
+    }
+  },
+  "vrm1_to_vrm0": {
+    "happy": "joy",
+    "angry": "angry",
+    "sad": "sorrow",
+    "neutral": "neutral",
+    "blink": "blink",
+    "blinkLeft": "blink_l",
+    "blinkRight": "blink_r",
+    "lookUp": "lookup",
+    "lookDown": "lookdown",
+    "lookLeft": "lookleft",
+    "lookRight": "lookright",
+    "aa": "a",
+    "ih": "i",
+    "ou": "u",
+    "ee": "e",
+    "oh": "o"
+  },
+  "unmapped_presets": {
+    "vrm1_without_vrm0": {
+      "relaxed": {
+        "reason": "meaning_mismatch",
+        "related_vrm0_preset": "fun",
+        "note": "VRM 1.0 'relaxed' (calm/relaxed) and VRM 0.x 'Fun' (fun/enjoyment) differ in meaning and are not auto-mapped."
+      },
+      "surprised": {
+        "reason": "no_vrm0_standard_preset",
+        "related_vrm0_preset": null,
+        "note": "VRM 0.x BlendShapeMaster does not define a standard 'surprised' preset."
+      }
+    },
+    "vrm0_without_vrm1": {
+      "fun": {
+        "reason": "meaning_mismatch",
+        "related_vrm1_preset": "relaxed",
+        "note": "VRM 0.x 'Fun' (fun/enjoyment) has no semantically equivalent VRM 1.0 preset; VRM 1.0 'relaxed' differs in meaning and is not auto-mapped."
+      }
+    }
+  }
+}

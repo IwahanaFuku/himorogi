@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "description": "Default VRM/glTF quality lint severity thresholds. Adjust per target platform (PC VR, mobile/Quest, WebGL, Cluster) without modifying code.",
+  "structure": {
+    "polygon_count": {
+      "warning_max": 32000,
+      "error_max": 70000,
+      "basis": "Cluster recommended limit (32,000 tris) and VRChat PC Medium/Poor boundary (70,000 tris)."
+    },
+    "mesh_count": {
+      "warning_max": 8,
+      "error_max": 24,
+      "basis": "VRChat PC Good (<=8) / Poor (>24) mesh and draw-call budget."
+    },
+    "material_count": {
+      "warning_max": 8,
+      "error_max": 32,
+      "basis": "Cluster / VRChat PC Good (<=8) and Poor (>32) material slot budget."
+    },
+    "bone_count": {
+      "warning_max": 150,
+      "error_max": 256,
+      "basis": "VRChat PC Good (<=150) and Medium (<=256) bone count limits."
+    },
+    "max_bone_influences": {
+      "warning_max": 4,
+      "error_max": 8,
+      "weight_epsilon": 1e-6,
+      "basis": "glTF 2.0 / Unity standard 4-bone GPU skinning limit (single JOINTS_0/WEIGHTS_0 set)."
+    }
+  },
+  "expressions": {
+    "required_presets": {
+      "error_if_missing": ["blink", "aa", "ih", "ou", "ee", "oh"],
+      "warning_if_missing": ["happy", "angry", "sad", "relaxed", "surprised"],
+      "info_if_missing": ["blinkLeft", "blinkRight", "lookUp", "lookDown", "lookLeft", "lookRight", "neutral"],
+      "basis": "Blink and 5 lip-sync vowels are essential for interactive VRM avatars; 5 core emotions are strongly recommended."
+    },
+    "unused_morphs": {
+      "warning_max": 0,
+      "error_max": 50,
+      "zero_weight_epsilon": 1e-6,
+      "basis": "Any unreferenced or zero-weight morph target adds vertex memory overhead; >50 indicates severe blendshape bloat."
+    },
+    "unassigned_morphs": {
+      "info_max": 0,
+      "warning_max": 20,
+      "error_max": null,
+      "basis": "Morph targets not bound to any VRM expression preset/custom slot may be missed expression candidates."
+    }
+  },
+  "spring_bone": {
+    "presence": {
+      "missing_severity": "info",
+      "basis": "Missing SpringBones is valid for rigid/non-physics avatars, reported as info."
+    },
+    "colliders": {
+      "missing_when_springs_present_severity": "warning",
+      "warning_max": 32,
+      "error_max": 64,
+      "basis": "SpringBones without colliders clip into the body; excessive colliders increase per-frame physics cost."
+    },
+    "joint_count": {
+      "warning_max": 64,
+      "error_max": 128,
+      "basis": "VRChat/Cluster secondary physics joint performance budgets."
+    }
+  },
+  "textures": {
+    "non_power_of_two": {
+      "warning_max": 0,
+      "error_max": null,
+      "basis": "NPOT textures prevent GPU block compression and mipmap generation on Unity/WebGL/mobile."
+    },
+    "oversized": {
+      "warning_max_dimension": 2048,
+      "error_max_dimension": 4096,
+      "basis": "2048px is the practical VRM upper norm; 4096px warns on VRAM usage; >4096px exceeds mobile/WebGL texture caps."
+    },
+    "format_skew": {
+      "allowed_formats": ["image/png", "image/jpeg", "image/webp", "image/ktx2"],
+      "non_standard_severity": "warning",
+      "unknown_format_severity": "info",
+      "min_images_for_skew": 4,
+      "warning_dominant_ratio": 0.85,
+      "error_dominant_ratio": null,
+      "skew_severity": "warning",
+      "basis": "Encourages glTF-standard image formats and flags heavy single-format concentration (e.g., 100% PNG across >=4 textures)."
+    }
+  },
+  "meta": {
+    "required_fields": {
+      "required": ["name", "authors"],
+      "recommended": ["version"],
+      "missing_required_severity": "error",
+      "missing_recommended_severity": "info",
+      "basis": "VRM 1.0 specification mandates meta.name and meta.authors (VRM 0.x: title and author)."
+    },
+    "license_url": {
+      "missing_severity": "error",
+      "invalid_scheme_severity": "warning",
+      "require_http_scheme": true,
+      "basis": "VRM 1.0 specification mandates meta.licenseUrl for redistribution clarity."
+    },
+    "restrictive_settings": {
+      "usage_restrictions": {
+        "avatarPermission": ["onlyAuthor", "onlySeparatelyLicensedPerson"],
+        "commercialUsage": ["personalNonProfit"],
+        "modification": ["prohibited"],
+        "allowRedistribution": [false],
+        "creditNotation": ["required"]
+      },
+      "content_restrictions": {
+        "allowExcessivelyViolentUsage": [false],
+        "allowExcessivelySexualUsage": [false],
+        "allowPoliticalOrReligiousUsage": [false],
+        "allowAntisocialOrHateUsage": [false]
+      },
+      "usage_info_max": 0,
+      "usage_warning_max": 2,
+      "usage_error_max": null,
+      "basis": "Distinguishes distribution/modification restrictions (affecting conversion/reuse) from standard safe content-policy defaults."
+    }
+  },
+  "other": {
+    "twist_bones": {
+      "missing_severity": "info",
+      "name_patterns": ["twist", "roll", "supination", "pronation", "補助"],
+      "basis": "Absence of twist bones indicates a candidate for twist-bone generation (convert_twist.py), not an error."
+    },
+    "first_person": {
+      "missing_severity": "warning",
+      "basis": "Missing firstPerson meshAnnotations causes the head mesh to obstruct first-person VR cameras."
+    },
+    "unused_nodes": {
+      "warning_max": 0,
+      "error_max": 50,
+      "basis": "Orphaned or empty unreferenced nodes bloat scene hierarchy and transform updates."
+    },
+    "unused_materials": {
+      "warning_max": 0,
+      "error_max": 20,
+      "basis": "Materials not referenced by any mesh primitive waste shader/texture assets."
+    }
+  }
+}
