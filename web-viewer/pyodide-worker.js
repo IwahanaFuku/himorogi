@@ -485,7 +485,7 @@ if _has_sb_ov and _preset_has_sb:
         if _is_glb:
             _glb_io.write_glb_file(target_out, _cur_gltf, _bin_chunk)
         else:
-            Path(target_out).write_text(json.dumps(_cur_gltf, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            Path(target_out).write_text(json.dumps(_cur_gltf, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
 
     pipe_report = {
         "schema_version": 1,
@@ -508,7 +508,7 @@ if _has_sb_ov and _preset_has_sb:
     if _unknown_chunks:
         pipe_report["glb_unknown_chunks"] = _unknown_chunks
     Path(_HIMOROGI_PIPE_JSON).write_text(
-        json.dumps(pipe_report, indent=2, ensure_ascii=False) + "\n",
+        json.dumps(pipe_report, indent=2, ensure_ascii=False) + "\\n",
         encoding="utf-8",
     )
     Path(_HIMOROGI_PIPE_TXT).write_text(
@@ -1427,7 +1427,7 @@ except Exception as exc:
     out = {
         "valid": False,
         "validation": None,
-        "report_text": f"Error: {exc}\n",
+        "report_text": f"Error: {exc}\\n",
         "error": f"{type(exc).__name__}: {exc}",
     }
 
@@ -1698,10 +1698,10 @@ if unknown_chunks:
 if is_glb:
     glb_io.write_glb_file(out_p, out_gltf, bin_chunk)
 else:
-    out_p.write_text(json.dumps(out_gltf, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    out_p.write_text(json.dumps(out_gltf, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
 
 Path(_HIMOROGI_SBA_REP_JSON).write_text(
-    json.dumps(sb_report, indent=2, ensure_ascii=False) + "\n",
+    json.dumps(sb_report, indent=2, ensure_ascii=False) + "\\n",
     encoding="utf-8",
 )
 Path(_HIMOROGI_SBA_REP_TXT).write_text(
