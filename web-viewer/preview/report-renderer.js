@@ -415,7 +415,7 @@ function stageNotes(stage, report, unhandledCount, convertedVersion) {
       if (unhandledCount) notes.push(`変換前のモデルに、気をつけたい点が ${unhandledCount} 件あります。「点検」で読めます。`);
       break;
     default:
-      if (unhandledCount) notes.push(`処理しなかったもの、注意が必要なものが ${unhandledCount} 件あります。`);
+      if (unhandledCount) notes.push(`「${stageLabel(stage)}」で、変えなかったものか注意が必要なものが ${unhandledCount} 件あります。`);
   }
   return notes.map((text) => ({ stage, text }));
 }
