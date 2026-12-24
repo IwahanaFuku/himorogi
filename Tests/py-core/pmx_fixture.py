@@ -85,7 +85,22 @@ class PmxModel:
         self.textures = []
         self.morphs = []  # (name, kind, offsets)
         self.edge_scales = {}  # vertex -> edge width scale, when not 1
-        self.rigid_bodies = 0
+        self.rigid_bodies = []  # see body()
+        self.joints = []  # see joint()
+
+    def body(self, name, bone, position, shape=2, size=(0.1, 0.5, 0), mode=0, group=0, mask=0xFFFF,
+             rotation=(0, 0, 0), mass=1.0, damping=0.5):
+        """Rigid body. Shapes: 0 sphere, 1 box, 2 capsule. Returns its index."""
+        index = -1 if bone is None else self.bone(bone)
+        self.rigid_bodies.append(
+            (name, index, group, mask, shape, (*size, *position, *rotation, mass, damping, damping, 0, 0.5), mode))
+        return len(self.rigid_bodies) - 1
+
+    def joint(self, a, b, position, degrees=((-10, 10),) * 3, spring=(0, 0, 0), slide=0.0):
+        """Joint between two bodies with angle limits (low, high) per axis."""
+        low, high = zip(*[[math.radians(v) for v in pair] for pair in degrees])
+        self.joints.append(
+            (a, b, (*position, 0, 0, 0, *[-slide] * 3, *[slide] * 3, *low, *high, 0, 0, 0, *spring)))
 
     def bone(self, name):
         return [b[0] for b in self.bones].index(name)
@@ -211,14 +226,13 @@ class PmxModel:
 
         out.append(struct.pack("<i", 1))
         out += [self.text("Root"), self.text("Root"), struct.pack(f"<BiB{signed}", 1, 1, 0, 0)]
-        out.append(struct.pack("<i", self.rigid_bodies))
-        for i in range(self.rigid_bodies):
-            out += [self.text(f"body{i}"), self.text("")]
-            out.append(struct.pack(f"<{signed}BHB14fB", 0, 0, 0xFFFF, 0, *([1.0] * 14), 1))
-        out.append(struct.pack("<i", 1 if self.rigid_bodies > 1 else 0))
-        if self.rigid_bodies > 1:
-            out += [self.text("joint"), self.text("")]
-            out.append(struct.pack(f"<B2{signed}24f", 0, 0, 1, *([0.0] * 24)))
+        out.append(struct.pack("<i", len(self.rigid_bodies)))
+        for name, bone, group, mask, shape, values, mode in self.rigid_bodies:
+            out += [self.text(name), self.text("")]
+            out.append(struct.pack(f"<{signed}BHB14fB", bone, group, mask, shape, *values, mode))
+        out.append(struct.pack("<i", len(self.joints)))
+        for a, b, values in self.joints:
+            out += [self.text("joint"), self.text(""), struct.pack(f"<B2{signed}24f", 0, a, b, *values)]
         return b"".join(out)
 
 
@@ -273,7 +287,9 @@ def humanoid(legs_under="下半身", d_bones=True, **options):
         ("赤くなる", 8, [(2, 0, *([1.0] * 28))]),
         *((name, 1, [(face_start + 10, 0.1 * i, 0.0, 0.0)]) for i, name in enumerate("いうえお", 1)),
     ]
-    model.rigid_bodies = 2
+    held = model.body("body0", "頭", at("頭"), shape=0, size=(1, 0, 0))
+    loose = model.body("body1", "両目", (0, 18, -1), mode=1)  # moves nothing: no weights
+    model.joint(held, loose, (0, 18, -1))
     return model
 
 

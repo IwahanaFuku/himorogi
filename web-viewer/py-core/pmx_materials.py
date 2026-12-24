@@ -251,11 +251,13 @@ class MaterialBuilder:
         self.model, self.textures = model, textures
         self.rules = json.loads(RULES_PATH.read_text(encoding="utf-8"))
         self.materials: list[dict[str, Any]] = []
+        self.fitted: list[dict[str, Any]] = []  # toon of each material
         self.toons: dict[int, dict[str, Any] | None] = {}
         self.left = {"sphere_textures": [], "toon": []}
         self.log = report["materials"] = {
             "toon": {}, "sphere_added": [], "outline": [], "outline_width_textures": {},
             "translucent_outline_thinned": [], "draw_order_shared": [],
+            "blended_for_a_morph": [],
         }
 
     def _toon(self, material: px.PmxMaterial) -> dict[str, Any]:
@@ -340,19 +342,65 @@ class MaterialBuilder:
         rows = [bytes(c for g in grid[y * size : (y + 1) * size] for c in (g, g, g)) for y in range(size)]
         return image_png.write_png(size, size, 3, rows), wrong, inside
 
+    @staticmethod
+    def _colours(diffuse, ambient, toon: dict[str, Any]) -> tuple[list[float], list[float]]:
+        """Lit colour with opacity, and shade colour."""
+        lit = [min(1.0, max(0.0, a + d * MMD_LIGHT)) for a, d in zip(ambient, diffuse)]
+        base, shade = (
+            [round(_linear(c) * _linear(t), 6) for c, t in zip(lit, toon[key])] for key in ("lit", "shade")
+        )
+        return base + [round(min(1.0, max(0.0, diffuse[3])), 6)], shade
+
+    def morph_binds(self, changes: list[tuple[tuple, float]]) -> tuple[list[dict[str, Any]], list[str]]:
+        """Material morph entries as VRM expression binds. Also returns what they cannot carry."""
+        values: dict[int, list[float]] = {}
+        lost = set()
+        for (target, add, *factors), rate in changes:
+            for index in range(len(self.materials)) if target < 0 else (target,):
+                m = self.model.materials[index]
+                now = values.setdefault(index, [*m.diffuse, *m.ambient, *m.edge_color[:3]])
+                used = (*factors[0:4], *factors[8:11], *factors[11:14])
+                for k, f in enumerate(used):
+                    now[k] = now[k] + f * rate if add else now[k] * (1 + (f - 1) * rate)
+            still = 0.0 if add else 1.0
+            for name, part in (("highlight", factors[4:8]), ("outline opacity or width", factors[14:16]),
+                               ("texture, sphere or toon tint", factors[16:28])):
+                if any(f != still for f in part):
+                    lost.add(name)
+        binds = []
+        for index, now in sorted(values.items()):
+            out, material = self.materials[index], self.model.materials[index]
+            mtoon = out["extensions"]["VRMC_materials_mtoon"]
+            base, shade = self._colours(now[0:4], now[4:7], self.fitted[index])
+            edge = [round(_linear(min(1.0, max(0.0, c))), 6) for c in now[7:10]]
+            for kind, new, old in (
+                ("color", base, out["pbrMetallicRoughness"]["baseColorFactor"]),
+                ("shadeColor", shade, mtoon["shadeColorFactor"]),
+                ("outlineColor", edge, mtoon.get("outlineColorFactor", edge)),
+            ):
+                if new != old:
+                    binds.append({"material": index, "type": kind, "targetValue": new if len(new) == 4 else [*new, 1.0]})
+            if base[3] < 1 and out.get("alphaMode") != "BLEND":
+                out["alphaMode"] = "BLEND"
+                out.pop("alphaCutoff", None)
+                mtoon["transparentWithZWrite"] = True
+                self.log["blended_for_a_morph"].append(material.name)
+        return binds, sorted(lost)
+
     def add(self, material: px.PmxMaterial, triangles: list[int]) -> None:
         texture, alpha = self.textures.get(material.texture)
-        lit = [min(1.0, a + d * MMD_LIGHT) for a, d in zip(material.ambient, material.diffuse)]
-        opacity = min(1.0, max(0.0, material.diffuse[3]))
         toon = self._toon(material)
+        self.fitted.append(toon)
+        base, shade = self._colours(material.diffuse, material.ambient, toon)
+        opacity = base[3]
         pbr: dict[str, Any] = {
-            "baseColorFactor": [round(_linear(c) * _linear(t), 6) for c, t in zip(lit, toon["lit"])] + [round(opacity, 6)],
+            "baseColorFactor": base,
             "metallicFactor": 0.0,
             "roughnessFactor": 1.0,
         }
         mtoon: dict[str, Any] = {
             "specVersion": "1.0",
-            "shadeColorFactor": [round(_linear(c) * _linear(t), 6) for c, t in zip(lit, toon["shade"])],
+            "shadeColorFactor": shade,
             "shadingShiftFactor": toon["shift"],
             "shadingToonyFactor": toon["toony"],
             "giEqualizationFactor": 1.0,  # MMD's ambient light has no direction

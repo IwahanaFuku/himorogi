@@ -2,7 +2,8 @@
 
 ``convert_pmx`` reads a PMX file, checks its terms with ``pmx_terms_gate`` and
 returns glTF JSON, the binary buffer and a report. Ported: shape, base colours
-and textures, skinning, humanoid, vertex morphs. Everything else is counted in
+and textures, skinning, humanoid, vertex and
+material morphs, spring bones. Everything else is counted in
 ``report["not_ported"]``; nothing is dropped without a record.
 
 How MMD data maps to VRM
@@ -20,11 +21,13 @@ How MMD data maps to VRM
 - Grants (付与): a full-rate copy of a bone at the same place (the "D" bones) is
   merged into its source; other rates in 0..1 become VRMC_node_constraint
   rotations. Forearm twist bones become leaves that roll with the hand.
+  A negative copy of the parent bone means "turn only part of the way with it".
+  A helper beside the parent turns that part, and the bone aims at a far point on it.
 - IK: VRM has no IK. Leg IK is dropped (legs move by rotation). A single-link IK
   aiming at another limb becomes an aim constraint.
 - SDEF and QDEF fall back to linear blending with the same bones and weights.
 
-Materials: see ``pmx_materials``.
+Materials: see ``pmx_materials``. Hair and cloth: see ``pmx_springs``.
 
 Reference (read, not copied): the VRM 1.0 specification,
 https://github.com/vrm-c/vrm-specification
@@ -45,6 +48,7 @@ from typing import Any
 import convert_expressions
 import pmx_materials
 import pmx_reader as px
+import pmx_springs
 from pmx_materials import find_texture, norm_name as _norm
 from pmx_terms_gate import PmxParseError, Verdict, evaluate_pmx_terms
 
@@ -52,6 +56,7 @@ SCALE = 0.08
 RULES_PATH = Path(__file__).resolve().parent / "rules" / "pmx_names.json"
 VRM_LICENSE_URL = "https://vrm.dev/licenses/1.0/"
 SAME_PLACE = 0.001  # metres
+FAR = 10.0  # metres; an aim at this distance is a direction
 # An aim axis must be X, Y or Z. A goal off that axis is approximated up to this angle.
 AIM_LIMIT = math.cos(math.radians(30))
 
@@ -542,6 +547,11 @@ class _Skeleton:
                 log["on_humanoid_bone"].append(name)
             elif source not in self.vrm_name and source not in self.constraints:
                 log["source_never_moves"].append(name)
+            elif -1.0 <= rate < 0.0 and source == self.resolve(self.parent[index]) and (
+                self.parent[source] >= 0
+            ):
+                self.constraints[index] = ("counter", source, 1.0 + rate, "PositiveX")
+                log["constraint"][name] = ["counter", self.bones[source].name, round(rate, 4)]
             elif not 0.0 < rate <= 1.0 or self._depends_on(source, index) or source == index:
                 log["rate_not_supported"][name] = round(rate, 4)
             elif (
@@ -758,13 +768,16 @@ def _skin_weights(model: px.PmxModel, skeleton: _Skeleton, report: dict[str, Any
     return out
 
 
-def _collect_morphs(model: px.PmxModel, report: dict[str, Any]) -> list[tuple[str, dict[int, Vec]]]:
-    """Vertex morphs, plus group morphs flattened to their vertex part."""
+def _collect_morphs(model: px.PmxModel, report: dict[str, Any]):
+    """Vertex and material morphs; group morphs are flattened to these.
+
+    Returns [(name, vertex offsets)] and [(name, [(material entry, rate)])].
+    """
     skipped: dict[str, list[str]] = {}
     partial = []
     morphs = model.morphs
 
-    def gather(index: int, rate: float, into: dict[int, Vec], path: tuple[int, ...]) -> bool:
+    def gather(index: int, rate: float, into: dict[int, Vec], looks: list, path: tuple[int, ...]) -> bool:
         """Add the vertex offsets of a morph; returns False if some part cannot be ported."""
         morph = morphs[index]
         if morph.kind == px.MORPH_VERTEX:
@@ -773,33 +786,45 @@ def _collect_morphs(model: px.PmxModel, report: dict[str, Any]) -> list[tuple[st
                     a, b, c = into.get(vertex, (0.0, 0.0, 0.0))
                     into[vertex] = (a + x * rate, b + y * rate, c + z * rate)
             return True
+        if morph.kind == px.MORPH_MATERIAL:
+            looks += [(entry, rate) for entry in morph.offsets]
+            return True
         if morph.kind != px.MORPH_GROUP or index in path:
             return False
         complete = True
         for child, child_rate in morph.offsets:
             if child >= 0:
-                complete &= gather(child, rate * child_rate, into, path + (index,))
+                complete &= gather(child, rate * child_rate, into, looks, path + (index,))
         return complete
 
-    result = []
+    result, coloured = [], []
     for index, morph in enumerate(morphs):
         offsets: dict[int, Vec] = {}
-        complete = gather(index, 1.0, offsets, ())
+        looks: list[tuple[tuple, float]] = []
+        complete = gather(index, 1.0, offsets, looks, ())
         offsets = {i: v for i, v in offsets.items() if v != (0.0, 0.0, 0.0)}
+        name = morph.name or morph.name_en or f"morph_{index}"
         if offsets:
-            result.append((morph.name or morph.name_en or f"morph_{index}", offsets))
+            result.append((name, offsets))
+        if looks:
+            coloured.append((name, looks))
+        if offsets or looks:
             if not complete:
                 partial.append(morph.name)
         else:
             skipped.setdefault(px.MORPH_NAMES[morph.kind], []).append(morph.name)
     report["morphs"] = {"in_file": len(morphs), "ported": len(result), "group_partly_ported": partial}
     report["not_ported"]["morphs"] = skipped
-    return result
+    return result, coloured
 
 
 # ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
+
+
+def _constraint(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    return {"VRMC_node_constraint": {"specVersion": "1.0", "constraint": {kind: body}}}
 
 
 def _build_nodes(skeleton: _Skeleton, used: set[int]):
@@ -833,6 +858,20 @@ def _build_nodes(skeleton: _Skeleton, used: set[int]):
         if index not in keep:
             continue
         source_node = node_of[source]
+        if kind == "counter":
+            name, pivot, up = nodes[node_of[index]]["name"], skeleton.position[source], skeleton.parent[source]
+            helper: dict[str, Any] = {
+                "name": f"{name}_part", "translation": list(_sub(pivot, skeleton.position[up])),
+                "children": [len(nodes) + 1],
+            }
+            if weight > 0:
+                helper["extensions"] = _constraint("rotation", {"source": source_node, "weight": round(weight, 6)})
+            x, y, z = _sub(skeleton.position[index], pivot)
+            nodes[node_of[up]]["children"].append(len(nodes))
+            nodes += [helper, {"name": f"{name}_aim", "translation": [x + FAR, y, z]}]
+            nodes[node_of[index]]["extensions"] = _constraint(
+                "aim", {"source": len(nodes) - 1, "weight": 1.0, "aimAxis": axis})
+            continue
         body: dict[str, Any] = {"source": source_node, "weight": round(weight, 6)}
         if kind == "roll":
             body["rollAxis"] = axis
@@ -849,9 +888,7 @@ def _build_nodes(skeleton: _Skeleton, used: set[int]):
                 )
                 body["source"] = len(nodes) - 1
                 nodes[source_node].setdefault("children", []).append(len(nodes) - 1)
-        nodes[node_of[index]]["extensions"] = {
-            "VRMC_node_constraint": {"specVersion": "1.0", "constraint": {kind: body}}
-        }
+        nodes[node_of[index]]["extensions"] = _constraint(kind, body)
     pruned = [b.name for i, b in enumerate(skeleton.bones) if i not in keep and i not in skeleton.merged]
     return nodes, node_of, pruned
 
@@ -868,8 +905,6 @@ def _count_not_ported(model: px.PmxModel, pruned: list[str]) -> dict[str, Any]:
         "ik": [b.name for b in bones if b.ik is not None],
         "translation_grants": [b.name for b in bones if b.flags & px.BONE_GRANT_TRANSLATION],
         "bones_without_effect": pruned,
-        "rigid_bodies": len(model.rigid_bodies),
-        "joints": len(model.joints),
         "soft_bodies": model.soft_body_count,
         "display_frames": len(model.display_frames),
         "unread_bytes": model.trailing_bytes,
@@ -910,6 +945,8 @@ def convert_pmx(
             "triangles": len(model.indices) // 3,
             "materials": len(model.materials),
             "bones": len(model.bones),
+            "rigid_bodies": len(model.rigid_bodies),
+            "joints": len(model.joints),
         },
         "terms": gate.to_dict(),
         "geometry": {
@@ -927,12 +964,13 @@ def convert_pmx(
     report["skeleton"] = {"humanoid": {n: model.bones[i].name for n, i in human.items()}, **skeleton.log}
 
     positions, normals, turns = _bake_vertices(model, skeleton, report)
+    springs = pmx_springs.Springs(model, skeleton, weighted, SCALE, _matrix, _turn)
     skin = _skin_weights(model, skeleton, report)
     nodes, node_of, pruned = _build_nodes(skeleton, {b for pairs in set(skin) for b, _ in pairs})
     report["not_ported"] = _count_not_ported(model, pruned)
     moved = report["skeleton"]["moved_under_hips"]
     report["skeleton"]["moved_under_hips"] = [n for n in moved if n not in pruned]
-    morphs = _collect_morphs(model, report)
+    morphs, coloured = _collect_morphs(model, report)
 
     buffer = _Buffer()
     textures = pmx_materials.Textures(path.parent, model.textures, buffer, report)
@@ -986,6 +1024,7 @@ def convert_pmx(
             sizes.append(len(order))
         meshes[morphing].append(primitive)
 
+    looks = [(name, *builder.morph_binds(changes)) for name, changes in coloured]
     builder.finish()
 
     kept_names, unused = [], 0
@@ -1052,11 +1091,15 @@ def convert_pmx(
     gltf["accessors"], gltf["bufferViews"] = buffer.accessors, buffer.views
     buffer.data += b"\0" * (-len(buffer.data) % 4)
     gltf["buffers"] = [{"byteLength": len(buffer.data)}]
+    face = len(nodes) - len(gltf["meshes"])
+    springs.write(gltf, node_of)
+    report["springs"] = springs.log
+    report["not_ported"]["physics"] = dict(springs.left)
     if kept_names:
-        face = len(nodes) - len(gltf["meshes"])
         _add_standard_presets(gltf, kept_names, face, rules, report)
         gltf, report["expressions"] = convert_expressions.map_expressions(gltf)
         _add_custom_expressions(gltf, kept_names, face, report)
+    _add_material_expressions(gltf, looks, report)
     report["alpha_modes"] = {m["name"]: m.get("alphaMode", "OPAQUE") for m in builder.materials}
     return gltf, bytes(buffer.data), report
 
@@ -1095,6 +1138,25 @@ def _add_custom_expressions(
     report["morphs"]["name_already_used"] = clashes
 
 
+def _add_material_expressions(
+    gltf: dict[str, Any], looks: list[tuple[str, list[dict[str, Any]], list[str]]], report: dict[str, Any]
+) -> None:
+    """Colour changes go to the expression of the same name, or to a new one."""
+    log = report["morphs"]["material"] = {}
+    for name, binds, lost in looks:
+        if not binds:
+            report["not_ported"]["morphs"].setdefault("material", []).append(name)
+            continue
+        custom = gltf["extensions"]["VRMC_vrm"].setdefault("expressions", {}).setdefault("custom", {})
+        if name in convert_expressions.STANDARD_VRM1_PRESETS or "materialColorBinds" in custom.get(name, {}):
+            report["morphs"].setdefault("name_already_used", []).append(name)
+            continue
+        if name not in custom:
+            report["morphs"]["ported"] += 1
+        custom.setdefault(name, {})["materialColorBinds"] = binds
+        log[name] = {"changes": len(binds), "not_carried": lost}
+
+
 def format_summary(report: dict[str, Any]) -> str:
     """Short text for the command line."""
     source, geometry, left = report["source"], report["geometry"], report["not_ported"]
@@ -1108,9 +1170,10 @@ def format_summary(report: dict[str, Any]) -> str:
         f"Textures embedded: {len(report['textures']['embedded'])}, "
         f"not found or not readable: {len(report['textures']['missing'])}",
         f"MToon: toon {len(look['toon'])}, added sphere {len(look['sphere_added'])}, outline {len(look['outline'])}",
+        f"Spring bones: {report['springs']['chains']} chains, {report['springs']['joints']} joints, "
+        f"{report['springs']['colliders']} colliders",
         f"Not ported: toon {len(left['toon'])}, multiplied sphere or sub-texture {len(left['sphere_textures'])}, "
-        f"highlights {left['specular_materials']}, rigid bodies {left['rigid_bodies']}, "
-        f"joints {left['joints']}, IK {len(left['ik'])}, "
+        f"highlights {left['specular_materials']}, IK {len(left['ik'])}, "
         f"other morphs {sum(map(len, left['morphs'].values()))}",
     ]
     lines += [f"  texture {t['path']}: {t['reason']}" for t in report["textures"]["missing"]]

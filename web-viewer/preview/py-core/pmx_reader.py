@@ -131,7 +131,7 @@ class PmxRigidBody:
     name_en: str
     bone: int
     group: int
-    no_collision_mask: int
+    collision_mask: int  # bit n set: collides with group n
     shape: int
     size: tuple[float, ...]
     position: tuple[float, ...]

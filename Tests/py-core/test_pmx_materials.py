@@ -162,5 +162,49 @@ class MaterialTest(unittest.TestCase):
             image_png.read_rgb(b"\xff\xd8\xff", "jpeg")
 
 
+class MaterialMorphTest(unittest.TestCase):
+    @staticmethod
+    def change(material, add, diffuse=None, ambient=None, edge_size=None):
+        still = 0.0 if add else 1.0
+        out = [still] * 28
+        out[0:4] = diffuse or out[0:4]
+        out[8:11] = ambient or out[8:11]
+        out[15] = still if edge_size is None else edge_size
+        return (material, add, *out)
+
+    def test_material_morphs_become_colour_binds(self):
+        model = fx.humanoid()
+        hand = model.parts["左hand"][0]
+        model.morphs = [
+            ("赤", 8, [self.change(1, 0, diffuse=[1, 0.5, 0.5, 1], ambient=[1, 0.5, 0.5])]),
+            ("薄い", 8, [self.change(2, 1, diffuse=[0, 0, 0, -0.75])]),
+            ("消える", 8, [self.change(-1, 0, diffuse=[1, 1, 1, 0], edge_size=0)]),
+            ("動く", 1, [(hand, 0.0, 1.0, 0.0)]),
+            ("両方", 0, [(1, 0.5), (3, 1.0)]),
+            ("変化なし", 8, [self.change(0, 0)]),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            gltf, _, report = cp.convert_pmx(fx.save(model, folder))
+        custom = gltf["extensions"]["VRMC_vrm"]["expressions"]["custom"]
+        self.assertEqual(set(custom), {"赤", "薄い", "消える", "動く", "両方"})
+        colour, shade = custom["赤"]["materialColorBinds"]
+        self.assertEqual((colour["material"], colour["type"], shade["type"]), (1, "color", "shadeColor"))
+        # Diffuse (0.6, 0.5, 0.4) x 154/255 + ambient (0.4, 0.3, 0.2), halved in green and blue.
+        for got, d, a, half in zip(colour["targetValue"], (0.6, 0.5, 0.4), (0.4, 0.3, 0.2), (1, 0.5, 0.5)):
+            self.assertAlmostEqual(got, linear((d * 154 / 255 + a) * half), places=4)
+        self.assertEqual(colour["targetValue"][3], 1.0)
+
+        base = gltf["materials"][2]["pbrMetallicRoughness"]["baseColorFactor"]
+        self.assertEqual(custom["薄い"]["materialColorBinds"],
+                         [{"material": 2, "type": "color", "targetValue": [*base[:3], 0.25]}])
+        self.assertEqual({m["alphaMode"] for m in gltf["materials"]}, {"BLEND"})
+        self.assertEqual([b["targetValue"][3] for b in custom["消える"]["materialColorBinds"]], [0, 0, 0])
+        self.assertEqual(report["morphs"]["material"]["消える"]["not_carried"], ["outline opacity or width"])
+        self.assertEqual(custom["両方"]["materialColorBinds"][0]["targetValue"][3], 0.625)
+        self.assertEqual(len(custom["両方"]["morphTargetBinds"]), 1)
+        self.assertEqual(report["morphs"]["ported"], 5)
+        self.assertEqual(report["not_ported"]["morphs"], {"material": ["変化なし"]})
+
+
 if __name__ == "__main__":
     unittest.main()
