@@ -1,7 +1,7 @@
 /**
  * Himorogi Web Viewer — Phase 4 SpringBone 3D Visualizer, Raycast Picker & Live Preview.
  *
- * WebGPURenderer-compatible (Three.js r186 + @pixiv/three-vrm 3.6.1):
+ * WebGPURenderer-compatible (Three.js r186 + @pixiv/three-vrm 3.7.0):
  *  - Colour-codes SpringBone chains by Himorogi's 7 categories (+ exclude / unclassified)
  *  - Highlights selected chain with brighter accent & thicker joints/segments
  *  - Supports accurate 3D viewport click selection via THREE.Raycaster
