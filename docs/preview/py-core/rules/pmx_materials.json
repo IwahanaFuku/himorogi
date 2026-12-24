@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "description": "How PMX materials become MToon.",
+  "shared_toons_note": "MMD's ten shared toon ramps as MToon numbers (sRGB 0-255 colours, shading shift and toony factors). Obtained by running fit_toon on the ramps; the images themselves are not included. error is the RMS difference that MToon's single border leaves, in sRGB 0-1.",
+  "shared_toons": {
+    "toon01": {"lit": [255, 255, 255], "shade": [205, 205, 205], "shift": -0.0, "toony": 0.98, "error": 0.0},
+    "toon02": {"lit": [255, 255, 255], "shade": [245, 225, 225], "shift": -0.0, "toony": 0.98, "error": 0.0},
+    "toon03": {"lit": [255, 255, 255], "shade": [154, 154, 154], "shift": -0.0, "toony": 0.98, "error": 0.0},
+    "toon04": {"lit": [255, 255, 255], "shade": [248, 239, 235], "shift": -0.0, "toony": 0.98, "error": 0.0},
+    "toon05": {"lit": [255, 255, 255], "shade": [255, 231, 221], "shift": 0.375, "toony": 0.8, "error": 0.0023},
+    "toon06": {"lit": [255, 239, 116], "shade": [199, 177, 3], "shift": 0.4375, "toony": 0.9, "error": 0.0674},
+    "toon07": {"lit": [255, 255, 255], "shade": [255, 255, 255], "shift": 0.0, "toony": 0.9, "error": 0.0},
+    "toon08": {"lit": [255, 255, 255], "shade": [255, 255, 255], "shift": 0.0, "toony": 0.9, "error": 0.0},
+    "toon09": {"lit": [255, 255, 255], "shade": [255, 255, 255], "shift": 0.0, "toony": 0.9, "error": 0.0},
+    "toon10": {"lit": [255, 255, 255], "shade": [255, 255, 255], "shift": 0.0, "toony": 0.9, "error": 0.0}
+  },
+  "edge": {
+    "screen_height_ratio": 0.0016666667,
+    "note": "Outline width as a part of the screen height for an edge size of 1. MMD documents no unit; 1/600 matches the PMX display used for comparison (three-mmd draws size/300 in clip space, whose height is 2)."
+  }
+}

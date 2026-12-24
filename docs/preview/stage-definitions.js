@@ -86,7 +86,7 @@ export const STAGE_DEFINITIONS = [
     batchable: true,
     vrmDomain: 'both',
     description:
-      '前腕・すね等の対象チェーンに仮想ツイストボーンと VRMC_node_constraint (Roll) を生成します。対象チェーンがターゲットスキンの joints に含まれない場合は明示的にエラー報告します。',
+      '前腕・すね等の対象チェーンに仮想ツイストボーンと VRMC_node_constraint (Roll) を生成します。頂点の重みも新しい骨に分けます。扱えないモデルは変えずに、理由をレポートに書きます。',
     params: [
       {
         key: 'chains',
@@ -115,10 +115,10 @@ export const STAGE_DEFINITIONS = [
       {
         key: 'skin_index',
         type: 'optional-int',
-        label: '対象 skin インデックス (空欄=0, --skin-index)',
+        label: '対象 skin インデックス (空欄=自動, --skin-index)',
         defaultValue: '',
         min: 0,
-        placeholder: '0 (既定)',
+        placeholder: '自動 (既定)',
       },
       {
         key: 'interpolation',

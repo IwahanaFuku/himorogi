@@ -57,6 +57,8 @@ _UNSUPPORTED_EXTENSIONS = (
     "KHR_animation_pointer",
 )
 
+_COMPRESSED_VIEW_EXTENSIONS = ("EXT_meshopt_compression", "KHR_meshopt_compression")
+
 _BYTE, _UBYTE, _SHORT, _USHORT, _UINT, _FLOAT = 5120, 5121, 5122, 5123, 5125, 5126
 _COMPONENT = {
     _BYTE: ("b", 1, 127.0),
@@ -89,7 +91,7 @@ _KIND_TYPES = {
 _FLIP_FLOAT_SIGN = bytes(b ^ 0x80 for b in range(256))
 
 
-class _CannotRotate(Exception):
+class BinaryDataError(Exception):
     def __init__(self, reason: str, detail: str) -> None:
         super().__init__(detail)
         self.reason = reason
@@ -117,7 +119,7 @@ def _is_number_list(value: Any, length: int) -> bool:
     )
 
 
-class _Buffers:
+class GltfBuffers:
     """Original bytes for reading, and the edited copy, of each glTF buffer.
 
     Every edit is computed from the original bytes, so accessors that share the
@@ -133,13 +135,13 @@ class _Buffers:
     def load(self, index: Any) -> int:
         buffers = self.gltf.get("buffers")
         if not isinstance(buffers, list) or not _is_index(index, len(buffers)):
-            raise _CannotRotate("binary_data_unavailable", f"buffers[{index!r}] does not exist.")
+            raise BinaryDataError("binary_data_unavailable", f"buffers[{index!r}] does not exist.")
         if index in self.original:
             return index
         uri = buffers[index].get("uri")
         if uri is None:
             if index != 0 or self.bin_chunk is None:
-                raise _CannotRotate(
+                raise BinaryDataError(
                     "binary_data_unavailable",
                     f"buffers[{index}] holds the mesh data, but only the glTF JSON was given.",
                 )
@@ -148,11 +150,11 @@ class _Buffers:
             try:
                 data = base64.b64decode(uri.split(",", 1)[1], validate=True)
             except (binascii.Error, ValueError) as exc:
-                raise _CannotRotate(
+                raise BinaryDataError(
                     "binary_data_unavailable", f"buffers[{index}].uri is not valid base64: {exc}"
                 ) from exc
         else:
-            raise _CannotRotate(
+            raise BinaryDataError(
                 "binary_data_unavailable", f"buffers[{index}] is stored in another file."
             )
         self.original[index] = data
@@ -162,14 +164,19 @@ class _Buffers:
         """Return ``(buffer, start, stride)`` after checking the range."""
         views = self.gltf.get("bufferViews")
         if not isinstance(views, list) or not _is_index(view_index, len(views)):
-            raise _CannotRotate("invalid_accessor", f"bufferViews[{view_index!r}] does not exist.")
+            raise BinaryDataError("invalid_accessor", f"bufferViews[{view_index!r}] does not exist.")
         view = views[view_index]
+        for name in _COMPRESSED_VIEW_EXTENSIONS:
+            if name in (view.get("extensions") or {}):
+                raise BinaryDataError(
+                    "unsupported_extension", f"bufferViews[{view_index}] is compressed with {name}."
+                )
         buffer = self.load(view.get("buffer"))
         start = (view.get("byteOffset") or 0) + (byte_offset or 0)
         stride = view.get("byteStride") or elem_size
         end = start + stride * (count - 1) + elem_size if count else start
         if start < 0 or stride < elem_size or end > len(self.original[buffer]):
-            raise _CannotRotate(
+            raise BinaryDataError(
                 "invalid_accessor", f"bufferViews[{view_index}] is too short for its accessor."
             )
         return buffer, start, stride
@@ -212,12 +219,12 @@ def _layout(accessor: Mapping[str, Any], label: str) -> tuple[int, int, int, boo
     ctype, count = accessor.get("componentType"), accessor.get("count")
     size = _TYPE_SIZE.get(accessor.get("type"))
     if ctype not in _COMPONENT or size is None or not isinstance(count, int) or count < 0:
-        raise _CannotRotate("invalid_accessor", f"{label} has an unknown layout.")
+        raise BinaryDataError("invalid_accessor", f"{label} has an unknown layout.")
     return ctype, size, count, bool(accessor.get("normalized"))
 
 
 def _data_blocks(
-    accessor: Mapping[str, Any], buffers: _Buffers, label: str
+    accessor: Mapping[str, Any], buffers: GltfBuffers, label: str
 ) -> list[tuple[int, int, int, int]]:
     """Return ``(buffer, start, stride, count)`` for the base data and sparse values."""
     ctype, size, count, _ = _layout(accessor, label)
@@ -231,7 +238,7 @@ def _data_blocks(
     if isinstance(sparse, Mapping) and isinstance(sparse.get("values"), Mapping):
         values, n = sparse["values"], sparse.get("count")
         if not isinstance(n, int) or n < 0:
-            raise _CannotRotate("invalid_accessor", f"{label}.sparse has no valid count.")
+            raise BinaryDataError("invalid_accessor", f"{label}.sparse has no valid count.")
         blocks.append((*buffers.view(values.get("bufferView"), values.get("byteOffset"), elem_size, n), n))
     return blocks
 
@@ -241,7 +248,7 @@ def _component_slice(start: int, stride: int, count: int, offset: int) -> slice:
 
 
 def _can_negate_in_place(
-    accessor: Mapping[str, Any], buffers: _Buffers, flips: tuple[int, ...], label: str
+    accessor: Mapping[str, Any], buffers: GltfBuffers, flips: tuple[int, ...], label: str
 ) -> bool:
     ctype, _, _, normalized = _layout(accessor, label)
     if ctype == _FLOAT or (ctype in (_BYTE, _SHORT) and normalized):
@@ -260,7 +267,7 @@ def _can_negate_in_place(
 
 
 def _negate_in_place(
-    accessor: dict[str, Any], buffers: _Buffers, flips: tuple[int, ...], label: str
+    accessor: dict[str, Any], buffers: GltfBuffers, flips: tuple[int, ...], label: str
 ) -> None:
     ctype, _, _, _ = _layout(accessor, label)
     fmt, csize, limit = _COMPONENT[ctype]
@@ -307,29 +314,30 @@ def _flip_bounds(accessor: dict[str, Any], flips: tuple[int, ...], limit: int | 
     accessor["min"], accessor["max"] = new_low, new_high
 
 
-def _negated_copy(
-    accessor: Mapping[str, Any], buffers: _Buffers, flips: tuple[int, ...], label: str
-) -> int:
-    """Store turned values as a new FLOAT accessor and return its index."""
-    ctype, size, count, normalized = _layout(accessor, label)
-    fmt, csize, limit = _COMPONENT[ctype]
+def read_accessor_rows(
+    accessor: Mapping[str, Any], buffers: GltfBuffers, label: str
+) -> list[tuple[Any, ...]]:
+    """Return every element as stored (normalized integers stay integers), with sparse values applied."""
+    ctype, size, count, _ = _layout(accessor, label)
+    fmt = _COMPONENT[ctype][0]
 
-    def read(block: tuple[int, int, int, int]) -> list[list[float]]:
+    def read(block: tuple[int, int, int, int]) -> list[tuple[Any, ...]]:
         buffer, start, stride, n = block
-        rows = []
-        for i in range(n):
-            row = struct.unpack_from(f"<{size}{fmt}", buffers.original[buffer], start + i * stride)
-            rows.append([max(v / limit, -1.0) for v in row] if normalized else [float(v) for v in row])
-        return rows
+        if not n:
+            return []
+        pad = stride - struct.calcsize(f"<{size}{fmt}")
+        data = buffers.original[buffer][start : start + stride * n]
+        data += b"\x00" * (stride * n - len(data))  # The last element may end without padding.
+        return list(struct.iter_unpack(f"<{size}{fmt}{pad}x", data))
 
     blocks = _data_blocks(accessor, buffers, label)
     has_base = accessor.get("bufferView") is not None
-    rows = read(blocks[0]) if has_base else [[0.0] * size for _ in range(count)]
+    rows = read(blocks[0]) if has_base else [(0,) * size] * count
     if len(blocks) > int(has_base):
         indices = accessor["sparse"].get("indices")
         ifmt = _COMPONENT.get(indices.get("componentType")) if isinstance(indices, Mapping) else None
         if ifmt is None:
-            raise _CannotRotate("invalid_accessor", f"{label}.sparse.indices is invalid.")
+            raise BinaryDataError("invalid_accessor", f"{label}.sparse.indices is invalid.")
         values = read(blocks[-1])
         buffer, start, stride = buffers.view(
             indices.get("bufferView"), indices.get("byteOffset"), ifmt[1], len(values)
@@ -337,9 +345,21 @@ def _negated_copy(
         for i, row in enumerate(values):
             target = struct.unpack_from("<" + ifmt[0], buffers.original[buffer], start + i * stride)[0]
             if target >= count:
-                raise _CannotRotate("invalid_accessor", f"{label}.sparse.indices is out of range.")
+                raise BinaryDataError("invalid_accessor", f"{label}.sparse.indices is out of range.")
             rows[target] = row
+    return rows
 
+
+def _negated_copy(
+    accessor: Mapping[str, Any], buffers: GltfBuffers, flips: tuple[int, ...], label: str
+) -> int:
+    """Store turned values as a new FLOAT accessor and return its index."""
+    ctype, size, count, normalized = _layout(accessor, label)
+    limit = _COMPONENT[ctype][2]
+    rows = [
+        [max(v / limit, -1.0) for v in row] if normalized else [float(v) for v in row]
+        for row in read_accessor_rows(accessor, buffers, label)
+    ]
     for row in rows:
         for c in flips:
             row[c] = _neg(row[c])
@@ -397,7 +417,7 @@ def _collect_accessor_uses(
             add(sampler, "input", None)
             used = paths.get(index, set())
             if len(used) > 1 and used & {"translation", "rotation"}:
-                raise _CannotRotate(
+                raise BinaryDataError(
                     "unsupported_animation", "One animation sampler drives different properties."
                 )
             kind = {"translation": "vector", "rotation": "quaternion"}.get(next(iter(used), ""))
@@ -405,7 +425,7 @@ def _collect_accessor_uses(
     return turn, keep
 
 
-def _rotate_accessors(gltf: dict[str, Any], buffers: _Buffers) -> tuple[int, int]:
+def _rotate_accessors(gltf: dict[str, Any], buffers: GltfBuffers) -> tuple[int, int]:
     turn, keep = _collect_accessor_uses(gltf)
     accessors = gltf.get("accessors") or []
 
@@ -429,7 +449,7 @@ def _rotate_accessors(gltf: dict[str, Any], buffers: _Buffers) -> tuple[int, int
             label = f"accessors[{index}]"
             accessor = accessors[index]
             if accessor.get("type") not in _KIND_TYPES[kind]:
-                raise _CannotRotate("invalid_accessor", f"{label} has an unexpected type for {key}.")
+                raise BinaryDataError("invalid_accessor", f"{label} has an unexpected type for {key}.")
             flips = _KIND_FLIPS[kind]
             if len(kinds[place(index)]) == 1 and _can_negate_in_place(accessor, buffers, flips, label):
                 _negate_in_place(accessor, buffers, flips, label)
@@ -496,13 +516,13 @@ def rotate_y180(
         used = set(result.get("extensionsUsed") or []) | set(result.get("extensionsRequired") or [])
         for name in _UNSUPPORTED_EXTENSIONS:
             if name in used:
-                raise _CannotRotate(
+                raise BinaryDataError(
                     "unsupported_extension", f"The model uses {name}, which this converter cannot read."
                 )
-        buffers = _Buffers(result, bin_chunk)
+        buffers = GltfBuffers(result, bin_chunk)
         accessor_count, copied = _rotate_accessors(result, buffers)
         out_bin = buffers.commit()
-    except _CannotRotate as exc:
+    except BinaryDataError as exc:
         return gltf, bin_chunk, {
             "status": STATUS_NOT_ROTATED,
             "reason": exc.reason,

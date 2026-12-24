@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "description": "MMD bone names (standard, semi-standard and English) to VRM 1.0 humanoid bones, and standard MMD morph names to VRM expression presets. Names are compared after Unicode NFKC normalization, without spaces at the ends and without case. Earlier names win. {J}, {E} and {P} are replaced by the side marks below. Bones listed in only_if_weighted are used only when vertices are bound to them.",
+  "sides": {
+    "left": {"J": ["左"], "E": ["_l", ".l", "-l", " l"], "P": ["left ", "left_", "left", "l_"]},
+    "right": {"J": ["右"], "E": ["_r", ".r", "-r", " r"], "P": ["right ", "right_", "right", "r_"]}
+  },
+  "humanoid": {
+    "hips": ["下半身", "lower body", "hips", "pelvis", "腰", "waist", "センター", "center"],
+    "spine": ["上半身", "upper body", "spine"],
+    "chest": ["上半身2", "upper body2", "upper body 2", "chest"],
+    "upperChest": ["上半身3", "upper body3", "upper body 3", "upper chest", "upperchest"],
+    "neck": ["首", "neck"],
+    "head": ["頭", "head"],
+    "Eye": ["{J}目", "{J}眼", "eye{E}", "{P}eye"],
+    "Shoulder": ["{J}肩", "shoulder{E}", "{P}shoulder"],
+    "UpperArm": ["{J}腕", "arm{E}", "upperarm{E}", "upper arm{E}", "{P}arm", "{P}upperarm", "{P}upper arm"],
+    "LowerArm": ["{J}ひじ", "{J}肘", "elbow{E}", "lowerarm{E}", "lower arm{E}", "forearm{E}", "{P}elbow", "{P}lowerarm", "{P}lower arm", "{P}forearm"],
+    "Hand": ["{J}手首", "wrist{E}", "hand{E}", "{P}wrist", "{P}hand"],
+    "UpperLeg": ["{J}足", "leg{E}", "upperleg{E}", "upper leg{E}", "{P}leg", "{P}upperleg", "{P}upper leg"],
+    "LowerLeg": ["{J}ひざ", "{J}膝", "knee{E}", "lowerleg{E}", "lower leg{E}", "{P}knee", "{P}lowerleg", "{P}lower leg"],
+    "Foot": ["{J}足首", "ankle{E}", "foot{E}", "{P}ankle", "{P}foot"],
+    "Toes": ["{J}足先EX", "{J}つま先EX", "{J}つま先", "toe{E}", "toes{E}", "toe2{E}", "{P}toe", "{P}toes", "{P}toe2"],
+    "ThumbMetacarpal": ["{J}親指0", "thumb0{E}", "{P}thumb0"],
+    "ThumbProximal": ["{J}親指1", "thumb1{E}", "{P}thumb1"],
+    "ThumbDistal": ["{J}親指2", "thumb2{E}", "{P}thumb2"],
+    "IndexProximal": ["{J}人指1", "{J}人差指1", "{J}人差し指1", "fore1{E}", "index1{E}", "{P}fore1", "{P}index1"],
+    "IndexIntermediate": ["{J}人指2", "{J}人差指2", "{J}人差し指2", "fore2{E}", "index2{E}", "{P}fore2", "{P}index2"],
+    "IndexDistal": ["{J}人指3", "{J}人差指3", "{J}人差し指3", "fore3{E}", "index3{E}", "{P}fore3", "{P}index3"],
+    "MiddleProximal": ["{J}中指1", "middle1{E}", "{P}middle1"],
+    "MiddleIntermediate": ["{J}中指2", "middle2{E}", "{P}middle2"],
+    "MiddleDistal": ["{J}中指3", "middle3{E}", "{P}middle3"],
+    "RingProximal": ["{J}薬指1", "third1{E}", "ring1{E}", "{P}third1", "{P}ring1"],
+    "RingIntermediate": ["{J}薬指2", "third2{E}", "ring2{E}", "{P}third2", "{P}ring2"],
+    "RingDistal": ["{J}薬指3", "third3{E}", "ring3{E}", "{P}third3", "{P}ring3"],
+    "LittleProximal": ["{J}小指1", "little1{E}", "pinky1{E}", "{P}little1", "{P}pinky1"],
+    "LittleIntermediate": ["{J}小指2", "little2{E}", "pinky2{E}", "{P}little2", "{P}pinky2"],
+    "LittleDistal": ["{J}小指3", "little3{E}", "pinky3{E}", "{P}little3", "{P}pinky3"]
+  },
+  "only_if_weighted": ["Toes"],
+  "forearm_twist": ["手捩", "手捻", "手首捩", "手首捻", "手ねじ", "wrist twist"],
+  "expression_presets": {
+    "aa": ["あ"],
+    "ih": ["い"],
+    "ou": ["う"],
+    "ee": ["え"],
+    "oh": ["お"],
+    "blink": ["まばたき"],
+    "blinkLeft": ["ウィンク2", "ウインク2", "ウィンク", "ウインク"],
+    "blinkRight": ["ウィンク2右", "ウィンク右2", "ウインク2右", "ウィンク右", "ウインク右"]
+  }
+}

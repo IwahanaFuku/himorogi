@@ -11,8 +11,12 @@ Key guarantees:
   leaves untouched vertices, bones, meshes, and materials unchanged, and never
   overwrites input files in CLI/file mode.
 - Redistributes target-segment skin weights smoothly by axial position along
-  the chain while preserving per-vertex weight normalization (sum == 1.0) and
-  glTF 4-influence packing.
+  the chain, in every skin that lists it. Each vertex keeps its weight sum and
+  its influences from other bones. Pass the GLB BIN chunk to
+  ``generate_twist_bones_with_bin``; compressed meshes are left alone.
+- Bones that get no weight are not added, and the report says why.
+- Existing twist bones that nothing drives hand their weights over; a segment
+  whose twist bones already follow the hand is left alone.
 - Emits real VRM 1.0 ``VRMC_node_constraint`` Roll constraints by default
   (disableable via ``emit_constraints=False``) and records full roll-drive
   assignments and weight redistribution summaries in a JSON-serializable diff
@@ -30,6 +34,7 @@ import copy
 import json
 import math
 import os
+import re
 import struct
 import sys
 from collections.abc import Mapping, Sequence
@@ -38,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 import glb_io
+from convert_orientation import BinaryDataError, GltfBuffers, read_accessor_rows
 
 REPORT_SCHEMA_VERSION = 1
 DEFAULT_TWIST_COUNT = 2
@@ -78,6 +84,17 @@ _SEGMENT_EPSILON = 1e-8
 _WEIGHT_EPSILON = 1e-12
 _AXIAL_BOUNDARY_EPS = 1e-5
 _CARDINAL_ALIGN_THRESHOLD = 0.99
+_AXIS_TILT_EPSILON = 1e-4
+_REST_MATRIX_EPSILON = 1e-4
+
+# Twist bones an author already made: arm_twist, ForearmRoll_L, 左手捩.
+_TWIST_NAME = re.compile(r"twist|(?<![a-z])roll|(?<=arm)roll|捩|捻|ねじ")
+
+_CARDINAL_AXIS_VECTORS: dict[str, tuple[float, float, float]] = {
+    "X": (1.0, 0.0, 0.0),
+    "Y": (0.0, 1.0, 0.0),
+    "Z": (0.0, 0.0, 1.0),
+}
 
 # Named anatomical chain templates:
 # (vrm_source_bone, vrm_end_bone, source_name_aliases, end_name_aliases)
@@ -244,9 +261,6 @@ class _ResolvedChain:
     end_node: int
     source_name: str
     end_name: str
-    # None only when no weights are redistributed (see generate_twist_bones).
-    source_joint_index: int | None
-    end_joint_index: int | None
     matched_by: str
 
 
@@ -654,87 +668,6 @@ def _decode_buffers(gltf: Mapping[str, Any]) -> list[bytes]:
     return decoded
 
 
-def _decode_buffers_for_twist(
-    gltf: Mapping[str, Any],
-) -> tuple[list[bytes] | None, str | None]:
-    """Decode embedded base64 buffers when available, or detect GLB JSON-only mode.
-
-    - If all buffers use embedded base64 ``data:`` URIs, returns
-      ``(decoded_buffers, None)`` for full twist bone + weight redistribution.
-    - If ``buffers`` is absent/empty or contains GLB embedded buffer entries
-      (omitting ``uri``), validates buffer metadata (rejecting external URIs
-      and invalid base64 URIs) and returns ``(None, skip_reason)`` so
-      ``generate_twist_bones`` adds twist bone nodes and
-      ``VRMC_node_constraint`` roll drives in JSON without touching binary
-      buffer data.
-    """
-    buffers = gltf.get("buffers")
-    if buffers is None:
-        return None, "no_binary_buffers_available"
-    if not isinstance(buffers, list):
-        raise TwistInputError(
-            "Invalid glTF input: 'buffers' must be a list."
-        )
-    if not buffers:
-        return None, "no_binary_buffers_available"
-
-    has_glb_embedded = False
-    for idx, buf in enumerate(buffers):
-        if not isinstance(buf, Mapping):
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}] must be an object."
-            )
-        byte_length = buf.get("byteLength")
-        if not _is_int(byte_length) or byte_length < 0:
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}].byteLength must be a non-negative integer."
-            )
-        if "uri" not in buf or buf.get("uri") is None:
-            has_glb_embedded = True
-            continue
-        uri = buf.get("uri")
-        if not isinstance(uri, str) or not uri:
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}].uri must be a non-empty data URI string."
-            )
-        if not uri.startswith("data:"):
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}].uri '{uri}' is an external URI; "
-                "only embedded base64 data URIs or GLB embedded binary chunks are supported."
-            )
-        comma = uri.find(",")
-        if comma < 0:
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}].uri is not a valid data URI."
-            )
-        header = uri[5:comma]
-        payload = uri[comma + 1 :]
-        if ";base64" not in header.lower():
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}].uri must be base64-encoded."
-            )
-        try:
-            raw = base64.b64decode(payload, validate=True)
-        except Exception as exc:
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}].uri contains invalid base64: {exc}"
-            ) from exc
-        if len(raw) < byte_length:
-            raise TwistInputError(
-                f"Invalid glTF input: buffers[{idx}] decoded length ({len(raw)}) "
-                f"is smaller than declared byteLength ({byte_length})."
-            )
-
-    if has_glb_embedded:
-        return None, "glb_embedded_buffer_json_only_mode"
-
-    return _decode_buffers(gltf), None
-
-
-def _encode_data_uri(raw: bytes) -> str:
-    return "data:application/octet-stream;base64," + base64.b64encode(raw).decode("ascii")
-
-
 def _dequantize_component(value: int | float, component_type: int, normalized: bool) -> float:
     if not normalized or component_type == COMPONENT_FLOAT:
         return float(value)
@@ -878,114 +811,6 @@ def _read_accessor(
 
     return items, dict(acc)
 
-
-def _pack_accessor_data(
-    values: Sequence[Sequence[float | int]],
-    component_type: int,
-    accessor_type: str,
-) -> tuple[bytes, dict[str, Any]]:
-    """Pack element sequences into little-endian bytes and accessor metadata."""
-    fmt_char, _ = _COMPONENT_STRUCT_FMT[component_type]
-    num_comps = _ACCESSOR_TYPE_COUNTS[accessor_type]
-    struct_obj = struct.Struct(f"<{num_comps}{fmt_char}")
-
-    chunks = bytearray()
-    mins: list[float | int] | None = None
-    maxs: list[float | int] | None = None
-
-    for row in values:
-        if len(row) != num_comps:
-            raise TwistInputError(
-                f"Internal packing mismatch: expected {num_comps} components, got {len(row)}."
-            )
-        if component_type == COMPONENT_FLOAT:
-            floats = [float(v) for v in row]
-            if not all(math.isfinite(v) for v in floats):
-                raise TwistInputError("Cannot serialize NaN or Infinity into glTF accessor.")
-            chunks.extend(struct_obj.pack(*floats))
-            comp_vals: list[float | int] = floats
-        else:
-            ints = [int(v) for v in row]
-            chunks.extend(struct_obj.pack(*ints))
-            comp_vals = ints
-
-        if mins is None or maxs is None:
-            mins = list(comp_vals)
-            maxs = list(comp_vals)
-        else:
-            for c in range(num_comps):
-                if comp_vals[c] < mins[c]:
-                    mins[c] = comp_vals[c]
-                if comp_vals[c] > maxs[c]:
-                    maxs[c] = comp_vals[c]
-
-    meta: dict[str, Any] = {
-        "componentType": component_type,
-        "count": len(values),
-        "type": accessor_type,
-    }
-    if mins is not None and maxs is not None and accessor_type in ("SCALAR", "VEC2", "VEC3", "VEC4"):
-        meta["min"] = mins
-        meta["max"] = maxs
-    return bytes(chunks), meta
-
-
-class _EmbeddedBufferBuilder:
-    """Appends 4-byte-aligned bufferViews and accessors into one new glTF buffer."""
-
-    def __init__(self, gltf: dict[str, Any]) -> None:
-        self._gltf = gltf
-        self._buf = bytearray()
-        self._pending_views: list[dict[str, Any]] = []
-        self._pending_accessors: list[dict[str, Any]] = []
-        self._buffer_index = len(gltf.get("buffers", []))
-        self._base_bv_index = len(gltf.get("bufferViews", []))
-        self._base_acc_index = len(gltf.get("accessors", []))
-
-    def add_accessor(
-        self,
-        values: Sequence[Sequence[float | int]],
-        component_type: int,
-        accessor_type: str,
-        *,
-        target: int | None = None,
-    ) -> int:
-        pad = (-len(self._buf)) % 4
-        if pad:
-            self._buf.extend(b"\x00" * pad)
-
-        raw, acc_meta = _pack_accessor_data(values, component_type, accessor_type)
-        byte_offset = len(self._buf)
-        self._buf.extend(raw)
-
-        bv: dict[str, Any] = {
-            "buffer": self._buffer_index,
-            "byteOffset": byte_offset,
-            "byteLength": len(raw),
-        }
-        if target is not None:
-            bv["target"] = target
-
-        bv_index = self._base_bv_index + len(self._pending_views)
-        self._pending_views.append(bv)
-
-        acc_meta["bufferView"] = bv_index
-        acc_meta["byteOffset"] = 0
-        acc_index = self._base_acc_index + len(self._pending_accessors)
-        self._pending_accessors.append(acc_meta)
-        return acc_index
-
-    def commit(self) -> None:
-        if not self._pending_views:
-            return
-        self._gltf.setdefault("buffers", []).append(
-            {
-                "uri": _encode_data_uri(bytes(self._buf)),
-                "byteLength": len(self._buf),
-            }
-        )
-        self._gltf.setdefault("bufferViews", []).extend(self._pending_views)
-        self._gltf.setdefault("accessors", []).extend(self._pending_accessors)
 
 # ---------------------------------------------------------------------------
 # Humanoid bone & chain resolution
@@ -1175,7 +1000,6 @@ def _resolve_target_chains(
 ) -> list[_ResolvedChain]:
     nodes = gltf["nodes"]
     num_nodes = len(nodes)
-    joint_lookup = {node_idx: j_idx for j_idx, node_idx in enumerate(skin_joints)}
     candidates = _find_chain_candidates(gltf, chains)
 
     resolved: list[_ResolvedChain] = []
@@ -1194,7 +1018,7 @@ def _resolve_target_chains(
                 f"Chain '{name}': end node {end_idx} ({nodes[end_idx].get('name', '<unnamed>')}) "
                 f"is not a descendant of source node {src_idx} ({nodes[src_idx].get('name', '<unnamed>')})."
             )
-        if src_idx not in joint_lookup and src_idx not in other_skin_joints:
+        if src_idx not in skin_joints and src_idx not in other_skin_joints:
             raise ChainNotFoundError(
                 f"Chain '{name}': source node {src_idx} ({nodes[src_idx].get('name', '<unnamed>')}) "
                 "is not listed in the target skin's joints."
@@ -1214,8 +1038,6 @@ def _resolve_target_chains(
                 end_node=end_idx,
                 source_name=src_name,
                 end_name=end_name,
-                source_joint_index=joint_lookup.get(src_idx),
-                end_joint_index=joint_lookup.get(end_idx),
                 matched_by=matched_by,
             )
         )
@@ -1223,7 +1045,7 @@ def _resolve_target_chains(
 
 
 # ---------------------------------------------------------------------------
-# Weight interpolation & 4-influence packing
+# Weight interpolation & naming
 # ---------------------------------------------------------------------------
 
 
@@ -1255,38 +1077,6 @@ def _unique_twist_name(
     candidate = f"{base_name}_{suffix}"
     existing_names.add(candidate)
     return candidate
-
-
-def _pack_four_influences(
-    weight_map: Mapping[int, float],
-) -> tuple[tuple[int, int, int, int], tuple[float, float, float, float], bool]:
-    """Pack joint->weight map into normalized glTF VEC4 (joints, weights)."""
-    positive = [(j, w) for j, w in weight_map.items() if w > _WEIGHT_EPSILON]
-    if not positive:
-        raise TwistInputError("Cannot pack vertex with zero total skin weight.")
-
-    positive.sort(key=lambda pair: (-pair[1], pair[0]))
-    truncated = len(positive) > 4
-    top = positive[:4]
-
-    total = sum(w for _, w in top)
-    if total <= _WEIGHT_EPSILON:
-        raise TwistInputError("Vertex skin weights summed to zero after filtering.")
-
-    f32_weights = [struct.unpack("<f", struct.pack("<f", w / total))[0] for _, w in top]
-    residual = 1.0 - sum(f32_weights)
-    f32_weights[0] = struct.unpack("<f", struct.pack("<f", f32_weights[0] + residual))[0]
-
-    joints = [j for j, _ in top]
-    while len(joints) < 4:
-        joints.append(0)
-        f32_weights.append(0.0)
-
-    return (
-        (joints[0], joints[1], joints[2], joints[3]),
-        (f32_weights[0], f32_weights[1], f32_weights[2], f32_weights[3]),
-        truncated,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1356,6 +1146,579 @@ def read_primitive_skin_data(
     weights = [(float(w[0]), float(w[1]), float(w[2]), float(w[3])) for w in weights_raw]
     return positions, joints, weights
 
+
+@dataclass(frozen=True)
+class _ChainPlan:
+    """One chain, the bones to add for it, and the bones whose weights they take over."""
+
+    chain: _ResolvedChain
+    parent_node: int
+    helper_nodes: tuple[int, ...]
+    start: tuple[float, float, float]
+    axis: tuple[float, float, float]
+    bone_nodes: tuple[dict[str, Any], ...]
+    bone_worlds: tuple[list[float], ...]
+    roll_axis: str
+    roll_axis_vector: tuple[float, float, float]
+    axis_aligned: bool
+    segment_length: float
+
+
+@dataclass
+class _ChainInSkin:
+    """How one chain appears in one skin."""
+
+    plan_index: int
+    pool: dict[int, tuple[float, float, float, float]]
+    end_joint: int | None
+    skin_matrix: list[float]
+
+
+@dataclass
+class _VertexGroup:
+    """Primitives that share the same position, joint and weight accessors."""
+
+    skin: int
+    primitives: list[tuple[int, int]]
+    joint_accessors: list[int]
+    weight_accessors: list[int]
+    joint_rows: list[tuple[int, ...]]
+    weight_rows: list[tuple[Any, ...]]
+    changes: dict[int, list[tuple[int, Any]]]
+
+
+def _reject_external_buffers(gltf: Mapping[str, Any]) -> None:
+    buffers = gltf.get("buffers")
+    for idx, buf in enumerate(buffers if isinstance(buffers, list) else []):
+        uri = buf.get("uri") if isinstance(buf, Mapping) else None
+        if isinstance(uri, str) and not uri.startswith("data:"):
+            raise TwistInputError(
+                f"Invalid glTF input: buffers[{idx}].uri '{uri}' is an external URI; "
+                "only embedded base64 data URIs or GLB embedded binary chunks are supported."
+            )
+
+
+def _dicts(value: Any) -> list[Any]:
+    return [v for v in value if isinstance(v, Mapping)] if isinstance(value, list) else []
+
+
+def _descendants(nodes: Sequence[Mapping[str, Any]], root: int) -> list[int]:
+    found: list[int] = []
+    stack = list(nodes[root].get("children") or [])
+    while stack:
+        idx = stack.pop()
+        found.append(idx)
+        stack.extend(nodes[idx].get("children") or [])
+    return found
+
+
+def _node_constraint(node: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the ``{"roll" | "aim" | "rotation": {...}}`` object of a node, or ``{}``."""
+    found: Any = node
+    for key in ("extensions", "VRMC_node_constraint", "constraint"):
+        found = found.get(key) if isinstance(found, Mapping) else None
+    return found if isinstance(found, Mapping) else {}
+
+
+def _self_moving_nodes(gltf: Mapping[str, Any]) -> set[int]:
+    """Nodes that a constraint, a spring or an animation moves on its own."""
+    nodes = gltf["nodes"]
+    moving = {idx for idx, node in enumerate(nodes) if _node_constraint(node)}
+    extensions = gltf.get("extensions") if isinstance(gltf.get("extensions"), Mapping) else {}
+    spring = extensions.get("VRMC_springBone")
+    for entry in _dicts(spring.get("springs") if isinstance(spring, Mapping) else None):
+        moving.update(j["node"] for j in _dicts(entry.get("joints")) if _is_int(j.get("node")))
+    vrm0 = extensions.get("VRM")
+    secondary = vrm0.get("secondaryAnimation") if isinstance(vrm0, Mapping) else None
+    for group in _dicts(secondary.get("boneGroups") if isinstance(secondary, Mapping) else None):
+        for root in group.get("bones") or []:
+            if _is_int(root) and 0 <= root < len(nodes):
+                moving.update([root, *_descendants(nodes, root)])
+    for animation in _dicts(gltf.get("animations")):
+        for channel in _dicts(animation.get("channels")):
+            target = channel.get("target")
+            if isinstance(target, Mapping) and _is_int(target.get("node")):
+                moving.add(target["node"])
+    return moving
+
+
+def _rotation_between(
+    a: Sequence[float], b: Sequence[float]
+) -> tuple[float, float, float, float]:
+    """Shortest rotation from unit vector ``a`` to ``b`` (never opposite here)."""
+    return _quat_normalize((*_vec3_cross(a, b), 1.0 + _vec3_dot(a, b)))
+
+
+def _plan_chain(
+    gltf: Mapping[str, Any],
+    chain: _ResolvedChain,
+    parent_map: Mapping[int, int],
+    world: Sequence[Sequence[float]],
+    moving: set[int],
+    *,
+    twist_count: int,
+    emit_constraints: bool,
+    existing_names: set[str],
+) -> _ChainPlan:
+    nodes = gltf["nodes"]
+    start = tuple(world[chain.source_node][12:15])
+    end = tuple(world[chain.end_node][12:15])
+    # A Roll constraint compares rotations in the parent spaces of both nodes,
+    # so the twist bones share the end bone's parent.
+    parent = parent_map[chain.end_node]
+    parent_inverse = _mat4_invert(world[parent])
+    origin = _mat4_transform_point(parent_inverse, start)
+    offset = _vec3_sub(_mat4_transform_point(parent_inverse, end), origin)
+    length = _vec3_norm(offset)
+    if length <= _SEGMENT_EPSILON:
+        raise TwistInputError(
+            f"Chain '{chain.name}' ({chain.source_name} -> {chain.end_name}) "
+            "has zero segment length; cannot place twist bones."
+        )
+    direction = _vec3_normalize(offset)
+    roll_axis, axis_aligned = _dominant_cardinal_axis(direction)
+
+    # rollAxis can only be X, Y or Z, so a tilted segment needs a tilted bone.
+    sign = 1.0 if _vec3_dot(_CARDINAL_AXIS_VECTORS[roll_axis], direction) > 0.0 else -1.0
+    own_axis = tuple(sign * v for v in _CARDINAL_AXIS_VECTORS[roll_axis])
+    rotation = (0.0, 0.0, 0.0, 1.0)
+    if _vec3_norm(_vec3_sub(own_axis, direction)) > _AXIS_TILT_EPSILON:
+        rotation = _rotation_between(own_axis, direction)
+
+    in_end = {chain.end_node, *_descendants(nodes, chain.end_node)}
+    humanoid = set(_extract_vrm_humanoid_bones(gltf).values())
+    on_path = set()
+    cur = parent
+    while cur != chain.source_node:
+        on_path.add(cur)
+        cur = parent_map[cur]
+
+    def moves(idx: int) -> bool:
+        while idx != chain.source_node:
+            if idx in moving:
+                return True
+            idx = parent_map[idx]
+        return False
+
+    helpers = tuple(
+        idx
+        for idx in sorted(_descendants(nodes, chain.source_node))
+        if idx not in in_end
+        and idx not in humanoid
+        and not moves(idx)
+        and (idx in on_path or _TWIST_NAME.search(str(nodes[idx].get("name", "")).lower()))
+    )
+
+    bones: list[dict[str, Any]] = []
+    worlds: list[list[float]] = []
+    for k in range(1, twist_count + 1):
+        frac = k / float(twist_count + 1)
+        translation = [origin[i] + offset[i] * frac for i in range(3)]
+        bone: dict[str, Any] = {
+            "name": _unique_twist_name(f"{chain.source_name}_twist_{k}", existing_names),
+            "translation": translation,
+            "rotation": list(rotation),
+            "extras": {
+                "vrm_convert_twist": {
+                    "chain": chain.name,
+                    "source_node": chain.source_node,
+                    "end_node": chain.end_node,
+                    "axial_fraction": frac,
+                    "roll_source_node": chain.end_node,
+                    "roll_weight": frac,
+                    "roll_axis": roll_axis,
+                    "roll_axis_vector": list(own_axis),
+                    "axis_aligned": axis_aligned,
+                }
+            },
+        }
+        if emit_constraints:
+            bone["extensions"] = {
+                "VRMC_node_constraint": {
+                    "specVersion": "1.0",
+                    "constraint": {
+                        "roll": {
+                            "source": chain.end_node,
+                            "rollAxis": roll_axis,
+                            "weight": frac,
+                        }
+                    },
+                }
+            }
+        bones.append(bone)
+        worlds.append(_mat4_mul(world[parent], _mat4_from_trs(translation, rotation)))
+
+    return _ChainPlan(
+        chain=chain,
+        parent_node=parent,
+        helper_nodes=helpers,
+        start=start,
+        axis=_vec3_sub(end, start),
+        bone_nodes=tuple(bones),
+        bone_worlds=tuple(worlds),
+        roll_axis=roll_axis,
+        roll_axis_vector=direction,
+        axis_aligned=axis_aligned,
+        segment_length=length,
+    )
+
+
+def _driven_twist_bones(
+    gltf: Mapping[str, Any], chain: _ResolvedChain, joints_in_use: set[int]
+) -> list[int]:
+    """Bones of this segment that already follow the end bone's rotation."""
+    nodes = gltf["nodes"]
+    in_end = {chain.end_node, *_descendants(nodes, chain.end_node)}
+    return [
+        idx
+        for idx in sorted(_descendants(nodes, chain.source_node))
+        if idx not in in_end
+        and idx in joints_in_use
+        and any(
+            isinstance(spec, Mapping) and spec.get("source") in in_end
+            for spec in _node_constraint(nodes[idx]).values()
+        )
+    ]
+
+
+def _accessor(gltf: Mapping[str, Any], index: Any, label: str, *, types: Sequence[str]) -> Any:
+    accessors = gltf.get("accessors")
+    if not isinstance(accessors, list) or not _is_int(index) or not 0 <= index < len(accessors):
+        raise BinaryDataError("invalid_accessor", f"{label} points to a missing accessor.")
+    if accessors[index].get("type") not in types:
+        raise BinaryDataError("invalid_accessor", f"{label} has an unexpected type.")
+    return accessors[index]
+
+
+def _read_inverse_bind_matrices(
+    gltf: Mapping[str, Any], buffers: GltfBuffers, skin_index: int
+) -> list[Sequence[float]]:
+    skin = gltf["skins"][skin_index]
+    if skin.get("inverseBindMatrices") is None:
+        return [_mat4_identity() for _ in skin["joints"]]
+    label = f"skins[{skin_index}].inverseBindMatrices"
+    accessor = _accessor(gltf, skin["inverseBindMatrices"], label, types=("MAT4",))
+    rows = read_accessor_rows(accessor, buffers, label)
+    if len(rows) < len(skin["joints"]) or accessor["componentType"] != COMPONENT_FLOAT:
+        raise BinaryDataError("invalid_accessor", f"{label} does not fit the joints.")
+    return list(rows[: len(skin["joints"])])
+
+
+def _chains_in_skin(
+    joints: Sequence[int],
+    ibms: Sequence[Sequence[float]],
+    world: Sequence[Sequence[float]],
+    plans: Sequence[_ChainPlan],
+) -> list[_ChainInSkin]:
+    """Find each chain's joints in a skin, with the vertex -> axial position map.
+
+    Weights may move between two bones only if both put a vertex at the same
+    place in the rest pose. A bone that does not is left alone.
+    """
+    lookup: dict[int, int] = {}
+    for j_idx, node_idx in enumerate(joints):
+        lookup.setdefault(node_idx, j_idx)
+
+    def same(a: Sequence[float], b: Sequence[float]) -> bool:
+        return all(abs(x - y) <= _REST_MATRIX_EPSILON for x, y in zip(a, b))
+
+    found: list[_ChainInSkin] = []
+    for plan_index, plan in enumerate(plans):
+        members = [n for n in (plan.chain.source_node, *plan.helper_nodes) if n in lookup]
+        if not members:
+            continue
+        matrix = _mat4_mul(world[members[0]], ibms[lookup[members[0]]])
+        axis, start = plan.axis, plan.start
+        scale = 1.0 / _vec3_dot(axis, axis)
+        projection = (
+            *(_vec3_dot(axis, matrix[c * 4 : c * 4 + 3]) * scale for c in range(3)),
+            _vec3_dot(axis, _vec3_sub(matrix[12:15], start)) * scale,
+        )
+        pool = {
+            lookup[n]: projection
+            for n in members
+            if same(matrix, _mat4_mul(world[n], ibms[lookup[n]]))
+        }
+        end_joint = lookup.get(plan.chain.end_node)
+        if end_joint is not None and not same(
+            matrix, _mat4_mul(world[plan.chain.end_node], ibms[end_joint])
+        ):
+            end_joint = None
+        found.append(_ChainInSkin(plan_index, pool, end_joint, matrix))
+    return found
+
+
+def _redistribute(
+    positions: Sequence[Sequence[float]],
+    joint_rows: Sequence[tuple[int, ...]],
+    weight_rows: Sequence[tuple[Any, ...]],
+    chains: Sequence[_ChainInSkin],
+    *,
+    position_scale: float,
+    whole_numbers: bool,
+    twist_count: int,
+    interpolation: str,
+) -> tuple[dict[int, list[tuple[int, Any]]], dict[int, int], int]:
+    """Return ``(changes, vertices per plan, vertices without a free slot)``.
+
+    ``changes`` maps a vertex to its new ``(joint, weight)`` pairs. A new bone
+    is written as ``-(plan_index * MAX_TWIST_COUNT + k + 1)``. Every vertex keeps
+    its exact weight sum, and influences of other bones are never touched.
+
+    The end bone never gets more weight than it had, so bending the wrist looks
+    as before. Weight it had further up the segment goes to the twist bones.
+    """
+    changes: dict[int, list[tuple[int, Any]]] = {}
+    per_plan: dict[int, int] = {}
+    without_slot = 0
+    watched = {joint: entry for entry in chains for joint in entry.pool}
+    watched_set = frozenset(watched)
+    last = twist_count / (twist_count + 1.0)
+
+    for v_idx, row in enumerate(joint_rows):
+        if watched_set.isdisjoint(row):
+            continue
+        merged: dict[int, Any] = {}
+        for joint, weight in zip(row, weight_rows[v_idx]):
+            if weight > _WEIGHT_EPSILON:
+                merged[joint] = merged.get(joint, 0) + weight
+        touched: list[_ChainInSkin] = []
+        for joint in merged:
+            entry = watched.get(joint)
+            if entry is not None and entry not in touched:
+                touched.append(entry)
+        modified = False
+        for entry in touched:
+            pool = {j: merged[j] for j in entry.pool if j in merged}
+            main = max(pool, key=pool.__getitem__)
+            cx, cy, cz, c0 = entry.pool[main]
+            x, y, z = positions[v_idx]
+            t = (cx * x + cy * y + cz * z) * position_scale + c0
+            if t <= _AXIAL_BOUNDARY_EPS:
+                continue
+            for joint in pool:
+                del merged[joint]
+            end_weight = merged.pop(entry.end_joint, 0) if entry.end_joint is not None else 0
+            total = sum(pool.values()) + end_weight
+            first_new = -(entry.plan_index * MAX_TWIST_COUNT + 1)
+            if t < last:
+                position = t * (twist_count + 1)
+                k = min(int(position), twist_count - 1)
+                high = _blend_factor(position - k, interpolation) * total
+                if whole_numbers:
+                    high = int(high + 0.5)
+                parts = [(main if k == 0 else first_new - (k - 1), total - high), (first_new - k, high)]
+                if len(merged) + 2 > len(row) and high and total - high:
+                    # No free slot: use the nearer bone instead of dropping another one.
+                    parts = [(max(parts, key=lambda part: part[1])[0], total)]
+                    without_slot += 1
+            else:
+                kept = _blend_factor((t - last) / (1.0 - last), interpolation) * total
+                if whole_numbers:
+                    kept = int(kept + 0.5)
+                kept = min(kept, end_weight)
+                parts = [(first_new - (twist_count - 1), total - kept), (entry.end_joint, kept)]
+            for joint, weight in parts:
+                if weight > _WEIGHT_EPSILON:
+                    merged[joint] = merged.get(joint, 0) + weight
+            modified = True
+            per_plan[entry.plan_index] = per_plan.get(entry.plan_index, 0) + 1
+        if modified:
+            changes[v_idx] = sorted(merged.items(), key=lambda item: -item[1])
+    return changes, per_plan, without_slot
+
+
+def _read_vertex_group(
+    gltf: Mapping[str, Any],
+    buffers: GltfBuffers,
+    skin_index: int,
+    attributes: Mapping[str, Any],
+    label: str,
+) -> tuple[_VertexGroup, list[tuple[Any, ...]], float]:
+    """Read a primitive's vertices as ``(group, positions, position scale)``."""
+    position = _accessor(gltf, attributes["POSITION"], f"{label}.POSITION", types=("VEC3",))
+    positions = read_accessor_rows(position, buffers, f"{label}.POSITION")
+    scale = 1.0
+    if position.get("normalized"):
+        scale = 1.0 / {5120: 127, 5121: 255, 5122: 32767, 5123: 65535}[position["componentType"]]
+
+    rows: dict[str, list[tuple[Any, ...]]] = {"JOINTS": [], "WEIGHTS": []}
+    used: dict[str, list[int]] = {"JOINTS": [], "WEIGHTS": []}
+    weight_types = set()
+    set_index = 0
+    while f"JOINTS_{set_index}" in attributes and f"WEIGHTS_{set_index}" in attributes:
+        for name in rows:
+            where = f"{label}.{name}_{set_index}"
+            index = attributes[f"{name}_{set_index}"]
+            accessor = _accessor(gltf, index, where, types=("VEC4",))
+            ctype = accessor.get("componentType")
+            allowed = (COMPONENT_UNSIGNED_BYTE, COMPONENT_UNSIGNED_SHORT)
+            if name == "WEIGHTS":
+                weight_types.add(ctype)
+                allowed = (*allowed, COMPONENT_FLOAT)
+            part = read_accessor_rows(accessor, buffers, where)
+            if ctype not in allowed or len(part) != len(positions) or len(weight_types) > 1:
+                raise BinaryDataError("invalid_accessor", f"{where} has an unexpected layout.")
+            rows[name] = [a + b for a, b in zip(rows[name], part)] if set_index else part
+            used[name].append(index)
+        set_index += 1
+
+    joint_count = len(gltf["skins"][skin_index]["joints"])
+    if any(
+        j >= joint_count and w > 0
+        for joints, weights in zip(rows["JOINTS"], rows["WEIGHTS"])
+        if max(joints) >= joint_count
+        for j, w in zip(joints, weights)
+    ):
+        raise BinaryDataError("invalid_accessor", f"{label} uses a joint that the skin does not have.")
+    group = _VertexGroup(
+        skin_index, [], used["JOINTS"], used["WEIGHTS"], rows["JOINTS"], rows["WEIGHTS"], {}
+    )
+    return group, positions, scale
+
+
+def _accessor_users(gltf: Mapping[str, Any]) -> dict[int, set[Any]]:
+    users: dict[int, set[Any]] = {}
+
+    def add(index: Any, user: Any) -> None:
+        if _is_int(index):
+            users.setdefault(index, set()).add(user)
+
+    for m_idx, mesh in enumerate(gltf["meshes"]):
+        for p_idx, prim in enumerate(_dicts(mesh.get("primitives"))):
+            add(prim.get("indices"), "indices")
+            for name, index in (prim.get("attributes") or {}).items():
+                add(index, (m_idx, p_idx, name))
+            for target in _dicts(prim.get("targets")):
+                for index in target.values():
+                    add(index, "morph")
+    for s_idx, skin in enumerate(gltf["skins"]):
+        add(skin.get("inverseBindMatrices"), ("skin", s_idx))
+    for animation in _dicts(gltf.get("animations")):
+        for sampler in _dicts(animation.get("samplers")):
+            add(sampler.get("input"), "animation")
+            add(sampler.get("output"), "animation")
+    return users
+
+
+def _shares_bytes(gltf: Mapping[str, Any], index: int) -> bool:
+    """Whether another accessor covers the same bytes (interleaving is fine)."""
+    views = gltf["bufferViews"]
+
+    def span(accessor: Mapping[str, Any]) -> tuple[Any, int, int, int, int]:
+        view = views[accessor["bufferView"]]
+        start = (view.get("byteOffset") or 0) + (accessor.get("byteOffset") or 0)
+        size = _COMPONENT_STRUCT_FMT[accessor["componentType"]][1] * _ACCESSOR_TYPE_COUNTS[accessor["type"]]
+        stride = view.get("byteStride") or size
+        return view.get("buffer"), start, start + stride * (accessor["count"] - 1) + size, stride, size
+
+    buffer, start, end, stride, size = span(gltf["accessors"][index])
+    for other_index, other in enumerate(gltf["accessors"]):
+        if other_index == index or other.get("bufferView") is None or not other.get("count"):
+            continue
+        o_buffer, o_start, o_end, o_stride, o_size = span(other)
+        if o_buffer != buffer or o_start >= end or o_end <= start:
+            continue
+        gap = (o_start - start) % stride
+        if o_stride != stride or gap < size or gap + o_size > stride:
+            return True
+    return False
+
+
+def _store_accessor(
+    gltf: dict[str, Any],
+    buffers: GltfBuffers,
+    index: int | None,
+    raw: bytes,
+    meta: dict[str, Any],
+    *,
+    replace: bool,
+    target: int | None = None,
+) -> int:
+    """Append ``raw`` as an accessor; ``replace`` reuses the entry of ``index``."""
+    accessor = {"bufferView": buffers.append(raw), **meta}
+    if target is not None:
+        gltf["bufferViews"][accessor["bufferView"]]["target"] = target
+    if index is not None and "name" in gltf["accessors"][index]:
+        accessor["name"] = gltf["accessors"][index]["name"]
+    if replace and index is not None:
+        gltf["accessors"][index] = accessor
+        return index
+    gltf["accessors"].append(accessor)
+    return len(gltf["accessors"]) - 1
+
+
+def _write_vertex_group(
+    gltf: dict[str, Any],
+    buffers: GltfBuffers,
+    group: _VertexGroup,
+    new_joints: Mapping[int, int],
+    users: Mapping[int, set[Any]],
+) -> float:
+    """Store the changed vertices and return the largest weight sum error.
+
+    Only the changed vertices are overwritten when nothing else uses the data;
+    otherwise the primitives of this group get their own copy.
+    """
+    slots = len(group.joint_rows[0])
+    zero = 0 if isinstance(group.weight_rows[0][0], int) else 0.0
+    joints_out: dict[int, list[int]] = {}
+    weights_out: dict[int, list[Any]] = {}
+    for v_idx, pairs in group.changes.items():
+        fill = slots - len(pairs)
+        joints_out[v_idx] = [new_joints[j] if j < 0 else j for j, _ in pairs] + [0] * fill
+        weights_out[v_idx] = [w for _, w in pairs] + [zero] * fill
+
+    largest_error = 0.0
+    for name, indices, rows, changed in (
+        ("JOINTS", group.joint_accessors, group.joint_rows, joints_out),
+        ("WEIGHTS", group.weight_accessors, group.weight_rows, weights_out),
+    ):
+        for set_index, index in enumerate(indices):
+            accessor = gltf["accessors"][index]
+            ctype = accessor["componentType"]
+            part = slice(set_index * 4, set_index * 4 + 4)
+            wide = name == "JOINTS" and max(max(row) for row in changed.values()) > 255
+            if wide:
+                ctype = COMPONENT_UNSIGNED_SHORT
+            packer = struct.Struct("<4" + _COMPONENT_STRUCT_FMT[ctype][0])
+            attribute = f"{name}_{set_index}"
+            own = users[index] == {(m, p, attribute) for m, p in group.primitives}
+            if (
+                own
+                and ctype == accessor["componentType"]
+                and accessor.get("sparse") is None
+                and accessor.get("bufferView") is not None
+                and not _shares_bytes(gltf, index)
+            ):
+                buffer, start, stride = buffers.view(
+                    accessor["bufferView"], accessor.get("byteOffset"), packer.size, accessor["count"]
+                )
+                data = buffers.writable(buffer)
+                for v_idx, row in changed.items():
+                    packer.pack_into(data, start + v_idx * stride, *row[part])
+                accessor.pop("min", None)
+                accessor.pop("max", None)
+                continue
+            raw = b"".join(
+                packer.pack(*changed.get(v_idx, row)[part]) for v_idx, row in enumerate(rows)
+            )
+            meta = {"componentType": ctype, "count": len(rows), "type": "VEC4"}
+            if accessor.get("normalized"):
+                meta["normalized"] = True
+            new_index = _store_accessor(gltf, buffers, index, raw, meta, replace=own, target=34962)
+            for m_idx, p_idx in group.primitives:
+                gltf["meshes"][m_idx]["primitives"][p_idx]["attributes"][attribute] = new_index
+
+    full = {COMPONENT_UNSIGNED_BYTE: 255, COMPONENT_UNSIGNED_SHORT: 65535}.get(
+        gltf["accessors"][group.weight_accessors[0]]["componentType"], 1.0
+    )
+    for v_idx, row in weights_out.items():
+        error = abs(sum(row) - sum(group.weight_rows[v_idx])) / full
+        largest_error = max(largest_error, error)
+    return largest_error
+
+
 def generate_twist_bones(
     gltf: dict[str, Any],
     *,
@@ -1365,11 +1728,38 @@ def generate_twist_bones(
     emit_constraints: bool = True,
     interpolation: str = DEFAULT_INTERPOLATION,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Synthesize virtual twist bones on target chains in a glTF JSON dict.
+    """``generate_twist_bones_with_bin`` for a glTF whose buffers are data URIs."""
+    result, _, report = generate_twist_bones_with_bin(
+        gltf,
+        None,
+        chains=chains,
+        twist_count=twist_count,
+        skin_index=skin_index,
+        emit_constraints=emit_constraints,
+        interpolation=interpolation,
+    )
+    return result, report
 
-    Without ``skin_index``, the skin that deforms the target chains is used.
 
-    Returns ``(converted_gltf, diff_report)``. Does not mutate ``gltf``.
+def generate_twist_bones_with_bin(
+    gltf: dict[str, Any],
+    bin_chunk: bytes | None,
+    *,
+    chains: Sequence[str | ChainSpec] = DEFAULT_CHAINS,
+    twist_count: int = DEFAULT_TWIST_COUNT,
+    skin_index: int | None = None,
+    emit_constraints: bool = True,
+    interpolation: str = DEFAULT_INTERPOLATION,
+) -> tuple[dict[str, Any], bytes | None, dict[str, Any]]:
+    """Add twist bones to the target chains and move skin weights onto them.
+
+    ``bin_chunk`` is the GLB BIN chunk. Without ``skin_index``, every skin that
+    a mesh uses and that lists a target chain is handled.
+
+    Returns ``(gltf, bin_chunk, report)`` and never modifies its arguments. Bones
+    are added only for a chain that gets skin weights: a bone without weights
+    changes nothing. When there is none, the inputs come back as they are and
+    ``report["not_applied"]`` says why.
     """
     _validate_base_gltf(gltf)
 
@@ -1389,251 +1779,251 @@ def generate_twist_bones(
         )
 
     skins = gltf["skins"]
-    target_skin_idx = (
-        _select_skin_index(gltf, chains) if skin_index is None else skin_index
-    )
-    if not _is_int(target_skin_idx) or not (0 <= target_skin_idx < len(skins)):
+    main_skin = _select_skin_index(gltf, chains) if skin_index is None else skin_index
+    if not _is_int(main_skin) or not (0 <= main_skin < len(skins)):
         raise TwistInputError(
-            f"Invalid skin_index {target_skin_idx!r}; glTF has {len(skins)} skin(s)."
+            f"Invalid skin_index {main_skin!r}; glTF has {len(skins)} skin(s)."
         )
-
-    skin_orig = skins[target_skin_idx]
-    if not isinstance(skin_orig, Mapping):
-        raise TwistInputError(f"Invalid glTF input: skins[{target_skin_idx}] must be an object.")
-    orig_joints = skin_orig.get("joints")
-    if not isinstance(orig_joints, list) or not orig_joints:
-        raise TwistInputError(
-            f"Invalid glTF input: skins[{target_skin_idx}].joints is missing or empty."
-        )
-
-    nodes_orig = gltf["nodes"]
-    num_orig_nodes = len(nodes_orig)
-    for j_pos, j_node in enumerate(orig_joints):
-        if not _is_int(j_node) or not (0 <= j_node < num_orig_nodes):
-            raise TwistInputError(
-                f"Invalid glTF input: skins[{target_skin_idx}].joints[{j_pos}] = {j_node!r} is out of range."
-            )
-
-    parent_map = _build_parent_map(nodes_orig)
-    world_bind = _compute_world_matrices(nodes_orig, parent_map)
-    decoded_buffers, binary_skip_reason = _decode_buffers_for_twist(gltf)
-
-    # Without readable buffers only nodes and constraints are added, so chains
-    # deformed by different skins can be handled together.
-    other_skin_joints: frozenset[int] = frozenset()
-    if skin_index is None and decoded_buffers is None:
-        other_skin_joints = frozenset(
-            joint
-            for skin in skins
-            if isinstance(skin, Mapping) and isinstance(skin.get("joints"), list)
-            for joint in skin["joints"]
-            if _is_int(joint)
-        )
-    resolved_chains = _resolve_target_chains(
-        gltf, chains, orig_joints, parent_map, other_skin_joints
-    )
-
-    ibms: list[list[float]] = []
-    if decoded_buffers is not None:
-        ibm_acc_idx = skin_orig.get("inverseBindMatrices")
-        if ibm_acc_idx is not None:
-            raw_ibms, _ = _read_accessor(
-                gltf,
-                ibm_acc_idx,
-                decoded_buffers,
-                expected_types=frozenset({"MAT4"}),
-                allowed_components=frozenset({COMPONENT_FLOAT}),
-            )
-            if len(raw_ibms) != len(orig_joints):
-                raise TwistInputError(
-                    f"Invalid glTF input: skins[{target_skin_idx}].inverseBindMatrices count "
-                    f"({len(raw_ibms)}) does not match joints count ({len(orig_joints)})."
-                )
-            ibms = [[float(v) for v in mat] for mat in raw_ibms]
+    nodes = gltf["nodes"]
+    joints_of_skin: list[list[int]] = []
+    for s_idx, skin in enumerate(skins):
+        joints = skin.get("joints") if isinstance(skin, Mapping) else None
+        problem = None
+        if not isinstance(joints, list) or not joints:
+            problem = f"skins[{s_idx}].joints is missing or empty."
         else:
-            ibms = [_mat4_identity() for _ in orig_joints]
+            for j_pos, j_node in enumerate(joints):
+                if not _is_int(j_node) or not (0 <= j_node < len(nodes)):
+                    problem = f"skins[{s_idx}].joints[{j_pos}] = {j_node!r} is out of range."
+                    break
+        if problem and s_idx == main_skin:
+            raise TwistInputError(f"Invalid glTF input: {problem}")
+        joints_of_skin.append([] if problem else joints)
 
-    skinned_mesh_indices: list[int] = []
-    seen_meshes: set[int] = set()
-    for n_idx, node in enumerate(nodes_orig):
-        if node.get("skin") == target_skin_idx:
-            m_idx = node.get("mesh")
-            if not _is_int(m_idx) or not (0 <= m_idx < len(gltf["meshes"])):
-                raise TwistInputError(
-                    f"Invalid glTF input: nodes[{n_idx}] references skin {target_skin_idx} "
-                    f"with invalid mesh index {m_idx!r}."
-                )
-            if m_idx not in seen_meshes:
-                seen_meshes.add(m_idx)
-                skinned_mesh_indices.append(m_idx)
+    parent_map = _build_parent_map(nodes)
+    world = _compute_world_matrices(nodes, parent_map)
+    _reject_external_buffers(gltf)
 
-    if not skinned_mesh_indices:
-        raise TwistInputError(
-            f"Invalid glTF input: no node references skin {target_skin_idx} together with a mesh."
-        )
+    joints_in_use = {joint for joints in joints_of_skin for joint in joints}
+    resolved_chains = _resolve_target_chains(
+        gltf,
+        chains,
+        joints_of_skin[main_skin],
+        parent_map,
+        frozenset(joints_in_use) if skin_index is None else frozenset(),
+    )
 
-    result = copy.deepcopy(gltf)
-    out_nodes: list[dict[str, Any]] = result["nodes"]
-    out_skin: dict[str, Any] = result["skins"][target_skin_idx]
-    out_joints: list[int] = out_skin["joints"]
-    joint_count_before = len(out_joints)
-
-    existing_names = {
-        str(n["name"]) for n in out_nodes if isinstance(n.get("name"), str)
-    }
-
-    added_bones_report: list[dict[str, Any]] = []
-    roll_drives_report: list[dict[str, Any]] = []
-    chains_report: list[dict[str, Any]] = []
-    chain_runtime: list[dict[str, Any]] = []
-
-    for chain in resolved_chains:
-        w_src = world_bind[chain.source_node]
-        w_src_inv = _mat4_invert(w_src)
-        p_end_world = (
-            world_bind[chain.end_node][12],
-            world_bind[chain.end_node][13],
-            world_bind[chain.end_node][14],
-        )
-        d_local = _mat4_transform_point(w_src_inv, p_end_world)
-        seg_len = _vec3_norm(d_local)
-        if seg_len <= _SEGMENT_EPSILON:
+    skins_of_mesh: dict[int, set[int | None]] = {}
+    for n_idx, node in enumerate(nodes):
+        if node.get("mesh") is None and node.get("skin") is None:
+            continue
+        m_idx = node.get("mesh")
+        if not _is_int(m_idx) or not (0 <= m_idx < len(gltf["meshes"])):
+            if node.get("skin") != main_skin:
+                continue
             raise TwistInputError(
-                f"Chain '{chain.name}' ({chain.source_name} -> {chain.end_name}) "
-                "has zero segment length; cannot place twist bones."
+                f"Invalid glTF input: nodes[{n_idx}] has an invalid mesh index {m_idx!r}."
             )
-        u_local = (d_local[0] / seg_len, d_local[1] / seg_len, d_local[2] / seg_len)
-        cardinal_axis, axis_aligned = _dominant_cardinal_axis(u_local)
-        ibm_src = ibms[chain.source_joint_index] if decoded_buffers is not None else None
+        skins_of_mesh.setdefault(m_idx, set()).add(node.get("skin"))
+    if not any(main_skin in used for used in skins_of_mesh.values()):
+        raise TwistInputError(
+            f"Invalid glTF input: no node references skin {main_skin} together with a mesh."
+        )
 
-        src_node_dict = out_nodes[chain.source_node]
-        src_children = src_node_dict.setdefault("children", [])
+    skipped: list[dict[str, Any]] = []
+    moving = _self_moving_nodes(gltf)
+    names = {str(n["name"]) for n in nodes if isinstance(n.get("name"), str)}
+    plans: list[_ChainPlan] = []
+    for chain in resolved_chains:
+        existing = _driven_twist_bones(gltf, chain, joints_in_use)
+        if existing:
+            listed = ", ".join(str(nodes[i].get("name") or f"node_{i}") for i in existing)
+            skipped.append(
+                {
+                    "chain": chain.name,
+                    "reason": "already_has_twist_bones",
+                    "detail": f"These bones already follow {chain.end_name}: {listed}.",
+                }
+            )
+            continue
+        plans.append(
+            _plan_chain(
+                gltf,
+                chain,
+                parent_map,
+                world,
+                moving,
+                twist_count=twist_count,
+                emit_constraints=emit_constraints,
+                existing_names=names,
+            )
+        )
 
-        stations: list[tuple[float, int, str]] = [
-            (0.0, chain.source_joint_index, chain.source_name)
+    # 1. Work out the new weights. Nothing is written yet.
+    result = copy.deepcopy(gltf)
+    buffers = GltfBuffers(result, bin_chunk)
+    groups: dict[Any, _VertexGroup] = {}
+    unreadable: dict[str, dict[str, Any]] = {}
+    ibms_of_skin: dict[int, list[Sequence[float]]] = {}
+    chains_of_skin: dict[int, list[_ChainInSkin]] = {}
+    vertices_of_plan: dict[int, int] = {}
+    plans_of_skin: dict[int, set[int]] = {}
+    per_primitive: list[dict[str, Any]] = []
+    inspected = without_slot = 0
+
+    def cannot_read(exc: BinaryDataError, mesh_index: int, primitive_index: int) -> None:
+        entry = unreadable.setdefault(
+            exc.reason, {"reason": exc.reason, "detail": exc.detail, "primitives": []}
+        )
+        entry["primitives"].append(
+            {"mesh_index": mesh_index, "primitive_index": primitive_index}
+        )
+
+    wanted_nodes = {n for p in plans for n in (p.chain.source_node, *p.helper_nodes)}
+    for m_idx, used_by in skins_of_mesh.items():
+        targets = [
+            s
+            for s in used_by
+            if _is_int(s) and 0 <= s < len(skins) and wanted_nodes.intersection(joints_of_skin[s])
+            and skin_index in (None, s)
         ]
-        chain_added_bone_names: list[str] = []
-
-        for k in range(1, twist_count + 1):
-            frac = k / float(twist_count + 1)
-            twist_name = _unique_twist_name(
-                f"{chain.source_name}_twist_{k}", existing_names
+        if not targets:
+            continue
+        s_idx = targets[0]
+        for p_idx, prim in enumerate(_dicts(result["meshes"][m_idx].get("primitives"))):
+            attributes = prim.get("attributes")
+            if not isinstance(attributes, Mapping) or not all(
+                name in attributes for name in ("POSITION", "JOINTS_0", "WEIGHTS_0")
+            ):
+                continue
+            try:
+                if len(used_by) > 1:
+                    raise BinaryDataError(
+                        "mesh_shared_by_skins", f"meshes[{m_idx}] is used with several skins."
+                    )
+                if "KHR_draco_mesh_compression" in (prim.get("extensions") or {}):
+                    raise BinaryDataError(
+                        "unsupported_extension", "The mesh is compressed with KHR_draco_mesh_compression."
+                    )
+                key = (s_idx, *sorted((n, i) for n, i in attributes.items()
+                                      if n == "POSITION" or n.startswith(("JOINTS_", "WEIGHTS_"))))
+                if key in groups:
+                    groups[key].primitives.append((m_idx, p_idx))
+                    continue
+                if s_idx not in chains_of_skin:
+                    ibms_of_skin[s_idx] = _read_inverse_bind_matrices(result, buffers, s_idx)
+                    chains_of_skin[s_idx] = _chains_in_skin(
+                        skins[s_idx]["joints"], ibms_of_skin[s_idx], world, plans
+                    )
+                label = f"meshes[{m_idx}].primitives[{p_idx}]"
+                group, positions, scale = _read_vertex_group(result, buffers, s_idx, attributes, label)
+            except BinaryDataError as exc:
+                cannot_read(exc, m_idx, p_idx)
+                continue
+            group.primitives.append((m_idx, p_idx))
+            group.changes, per_plan, blocked = _redistribute(
+                positions,
+                group.joint_rows,
+                group.weight_rows,
+                chains_of_skin[s_idx],
+                position_scale=scale,
+                whole_numbers=bool(group.weight_rows) and isinstance(group.weight_rows[0][0], int),
+                twist_count=twist_count,
+                interpolation=interpolation,
             )
-            local_offset = [
-                d_local[0] * frac,
-                d_local[1] * frac,
-                d_local[2] * frac,
-            ]
-
-            new_node_idx = len(out_nodes)
-            new_joint_idx: int | None = len(out_joints) if decoded_buffers is not None else None
-
-            twist_node: dict[str, Any] = {
-                "name": twist_name,
-                "translation": local_offset,
-                "rotation": [0.0, 0.0, 0.0, 1.0],
-                "extras": {
-                    "vrm_convert_twist": {
-                        "chain": chain.name,
-                        "source_node": chain.source_node,
-                        "end_node": chain.end_node,
-                        "axial_fraction": frac,
-                        "roll_source_node": chain.end_node,
-                        "roll_weight": frac,
-                        "roll_axis": cardinal_axis,
-                        "roll_axis_vector": [u_local[0], u_local[1], u_local[2]],
-                        "axis_aligned": axis_aligned,
-                    }
-                },
-            }
-
-            if emit_constraints:
-                twist_node["extensions"] = {
-                    "VRMC_node_constraint": {
-                        "specVersion": "1.0",
-                        "constraint": {
-                            "roll": {
-                                "source": chain.end_node,
-                                "rollAxis": cardinal_axis,
-                                "weight": frac,
-                            }
-                        },
-                    }
+            groups[key] = group
+            inspected += len(positions)
+            without_slot += blocked
+            for plan_index, count in per_plan.items():
+                vertices_of_plan[plan_index] = vertices_of_plan.get(plan_index, 0) + count
+                plans_of_skin.setdefault(s_idx, set()).add(plan_index)
+            per_primitive.append(
+                {
+                    "mesh_index": m_idx,
+                    "primitive_index": p_idx,
+                    "total_vertices": len(positions),
+                    "redistributed_vertices": len(group.changes),
+                    "untouched_vertices": len(positions) - len(group.changes),
+                    "truncated_to_4_influences": blocked,
                 }
+            )
+    skipped.extend(unreadable.values())
+    for plan_index, plan in enumerate(plans):
+        if plan_index not in vertices_of_plan and not unreadable:
+            skipped.append(
+                {
+                    "chain": plan.chain.name,
+                    "reason": "no_vertices_to_redistribute",
+                    "detail": f"No vertex along {plan.chain.source_name} -> {plan.chain.end_name} "
+                    "follows this part.",
+                }
+            )
+    if not vertices_of_plan:
+        return gltf, bin_chunk, _not_applied_report(skipped[0]["reason"], skipped[0]["detail"], skipped)
 
-            out_nodes.append(twist_node)
-            src_children.append(new_node_idx)
+    # 2. Add the bones, then the joints and weights that use them.
+    chains_report: list[dict[str, Any]] = []
+    added_bones: list[dict[str, Any]] = []
+    roll_drives: list[dict[str, Any]] = []
+    node_of_bone: dict[int, int] = {}
+    main_joint_of_bone: dict[int, int] = {}
+    main_result_skin = main_skin if main_skin in plans_of_skin else min(plans_of_skin)
+    users = _accessor_users(result)
+    skins_report: list[dict[str, Any]] = []
 
-            if decoded_buffers is not None and ibm_src is not None and new_joint_idx is not None:
-                out_joints.append(new_node_idx)
-                inv_local_t = _mat4_from_trs(
-                    translation=(-local_offset[0], -local_offset[1], -local_offset[2])
+    for plan_index in sorted(vertices_of_plan):
+        plan = plans[plan_index]
+        siblings = result["nodes"][plan.parent_node].setdefault("children", [])
+        for k, bone in enumerate(plan.bone_nodes):
+            node_of_bone[-(plan_index * MAX_TWIST_COUNT + k + 1)] = len(result["nodes"])
+            siblings.append(len(result["nodes"]))
+            result["nodes"].append(bone)
+
+    largest_error = 0.0
+    for s_idx in sorted(plans_of_skin):
+        skin = result["skins"][s_idx]
+        ibms = list(ibms_of_skin[s_idx])
+        joint_of_bone: dict[int, int] = {}
+        for entry in chains_of_skin[s_idx]:
+            if entry.plan_index not in plans_of_skin[s_idx]:
+                continue
+            for k, bone_world in enumerate(plans[entry.plan_index].bone_worlds):
+                bone_key = -(entry.plan_index * MAX_TWIST_COUNT + k + 1)
+                joint_of_bone[bone_key] = len(skin["joints"])
+                skin["joints"].append(node_of_bone[bone_key])
+                ibms.append(_mat4_mul(_mat4_invert(bone_world), entry.skin_matrix))
+        if len(skin["joints"]) > 65535:
+            raise TwistInputError(
+                f"Skin joint count ({len(skin['joints'])}) exceeds glTF UNSIGNED_SHORT limit (65535)."
+            )
+        old = skin.get("inverseBindMatrices")
+        skin["inverseBindMatrices"] = _store_accessor(
+            result,
+            buffers,
+            old,
+            b"".join(struct.pack("<16f", *matrix) for matrix in ibms),
+            {"componentType": COMPONENT_FLOAT, "count": len(ibms), "type": "MAT4"},
+            replace=old is not None and users[old] == {("skin", s_idx)},
+        )
+        redistributed = 0
+        for group in groups.values():
+            if group.skin == s_idx and group.changes:
+                redistributed += len(group.changes)
+                largest_error = max(
+                    largest_error,
+                    _write_vertex_group(result, buffers, group, joint_of_bone, users),
                 )
-                ibm_twist = _mat4_mul(inv_local_t, ibm_src)
-                ibms.append(ibm_twist)
-                stations.append((frac, new_joint_idx, twist_name))
-
-            chain_added_bone_names.append(twist_name)
-
-            added_bones_report.append(
-                {
-                    "chain": chain.name,
-                    "name": twist_name,
-                    "node_index": new_node_idx,
-                    "joint_index": new_joint_idx,
-                    "parent_node_index": chain.source_node,
-                    "parent_name": chain.source_name,
-                    "axial_fraction": frac,
-                    "translation": local_offset,
-                    "rotation": [0.0, 0.0, 0.0, 1.0],
-                }
-            )
-            roll_drives_report.append(
-                {
-                    "chain": chain.name,
-                    "target_node_index": new_node_idx,
-                    "target_name": twist_name,
-                    "roll_source_node_index": chain.end_node,
-                    "roll_source_name": chain.end_name,
-                    "roll_weight": frac,
-                    "roll_axis": cardinal_axis,
-                    "roll_axis_vector": [u_local[0], u_local[1], u_local[2]],
-                    "axis_aligned": axis_aligned,
-                    "vrmc_node_constraint_emitted": emit_constraints,
-                }
-            )
-
-        if chain.end_joint_index is not None:
-            stations.append((1.0, chain.end_joint_index, chain.end_name))
-
-        chains_report.append(
+        if s_idx == main_result_skin:
+            main_joint_of_bone = joint_of_bone
+        skins_report.append(
             {
-                "name": chain.name,
-                "source_node_index": chain.source_node,
-                "source_name": chain.source_name,
-                "end_node_index": chain.end_node,
-                "end_name": chain.end_name,
-                "matched_by": chain.matched_by,
-                "segment_length": seg_len,
-                "roll_axis": cardinal_axis,
-                "roll_axis_vector": [u_local[0], u_local[1], u_local[2]],
-                "axis_aligned": axis_aligned,
-                "added_bones": chain_added_bone_names,
+                "skin_index": s_idx,
+                "joint_count_before": len(skins[s_idx]["joints"]),
+                "joint_count_after": len(skin["joints"]),
+                "redistributed_vertices": redistributed,
             }
         )
-
-        chain_runtime.append(
-            {
-                "chain": chain,
-                "ibm_src": ibm_src,
-                "d_local": d_local,
-                "d_len_sq": seg_len * seg_len,
-                "stations": stations,
-                "redistributed_vertices": 0,
-                "weight_before_by_joint": {},
-                "weight_after_by_joint": {},
-            }
-        )
+    out_bin = buffers.commit()
 
     if emit_constraints:
         ext_used = result.setdefault("extensionsUsed", [])
@@ -1642,293 +2032,112 @@ def generate_twist_bones(
         if "VRMC_node_constraint" not in ext_used:
             ext_used.append("VRMC_node_constraint")
 
-    total_vertices_inspected = 0
-    total_redistributed = 0
-    total_untouched = 0
-    total_truncated = 0
-    max_weight_sum_error = 0.0
-    per_primitive_report: list[dict[str, Any]] = []
-    joint_count_after = len(out_joints)
-    if joint_count_after > 65535:
-        raise TwistInputError(
-            f"Skin joint count ({joint_count_after}) exceeds glTF UNSIGNED_SHORT limit (65535)."
-        )
-
-    if decoded_buffers is not None:
-        buf_builder = _EmbeddedBufferBuilder(result)
-        new_ibm_acc_idx = buf_builder.add_accessor(ibms, COMPONENT_FLOAT, "MAT4")
-        out_skin["inverseBindMatrices"] = new_ibm_acc_idx
-        found_skinned_primitive = False
-
-        for mesh_idx in skinned_mesh_indices:
-            mesh = result["meshes"][mesh_idx]
-            if not isinstance(mesh, Mapping):
-                raise TwistInputError(f"Invalid glTF input: meshes[{mesh_idx}] must be an object.")
-            primitives = mesh.get("primitives")
-            if not isinstance(primitives, list) or not primitives:
-                raise TwistInputError(
-                    f"Invalid glTF input: meshes[{mesh_idx}].primitives is missing or empty."
-                )
-
-            for prim_idx, prim in enumerate(primitives):
-                if not isinstance(prim, Mapping):
-                    raise TwistInputError(
-                        f"Invalid glTF input: meshes[{mesh_idx}].primitives[{prim_idx}] must be an object."
-                    )
-                attrs = prim.get("attributes")
-                if not isinstance(attrs, Mapping):
-                    continue
-                if not all(k in attrs for k in ("POSITION", "JOINTS_0", "WEIGHTS_0")):
-                    continue
-
-                found_skinned_primitive = True
-                positions, _ = _read_accessor(
-                    gltf,
-                    attrs["POSITION"],
-                    decoded_buffers,
-                    expected_types=frozenset({"VEC3"}),
-                    allowed_components=frozenset({COMPONENT_FLOAT}),
-                )
-                joints_orig_data, joints_acc_meta = _read_accessor(
-                    gltf,
-                    attrs["JOINTS_0"],
-                    decoded_buffers,
-                    expected_types=frozenset({"VEC4"}),
-                    allowed_components=frozenset(
-                        {COMPONENT_UNSIGNED_BYTE, COMPONENT_UNSIGNED_SHORT}
-                    ),
-                )
-                weights_orig_data, _ = _read_accessor(
-                    gltf,
-                    attrs["WEIGHTS_0"],
-                    decoded_buffers,
-                    expected_types=frozenset({"VEC4"}),
-                    allowed_components=frozenset(
-                        {COMPONENT_FLOAT, COMPONENT_UNSIGNED_BYTE, COMPONENT_UNSIGNED_SHORT}
-                    ),
-                )
-
-                v_count = len(positions)
-                if len(joints_orig_data) != v_count or len(weights_orig_data) != v_count:
-                    raise TwistInputError(
-                        f"Invalid glTF input: meshes[{mesh_idx}].primitives[{prim_idx}] "
-                        "attribute vertex counts mismatch "
-                        f"(POSITION={v_count}, JOINTS_0={len(joints_orig_data)}, WEIGHTS_0={len(weights_orig_data)})."
-                    )
-
-                new_joints_data: list[tuple[int, int, int, int]] = []
-                new_weights_data: list[tuple[float, float, float, float]] = []
-                prim_redistributed = 0
-                prim_untouched = 0
-                prim_truncated = 0
-
-                for v_idx in range(v_count):
-                    pos = positions[v_idx]
-                    j_tuple = joints_orig_data[v_idx]
-                    w_tuple = weights_orig_data[v_idx]
-
-                    w_map: dict[int, float] = {}
-                    for slot in range(4):
-                        j_val = int(j_tuple[slot])
-                        w_val = float(w_tuple[slot])
-                        if w_val > _WEIGHT_EPSILON:
-                            if j_val < 0 or j_val >= joint_count_before:
-                                raise TwistInputError(
-                                    f"Invalid glTF input: meshes[{mesh_idx}].primitives[{prim_idx}] "
-                                    f"vertex {v_idx} references out-of-range joint index {j_val}."
-                                )
-                            w_map[j_val] = w_map.get(j_val, 0.0) + w_val
-
-                    vertex_modified = False
-                    for cr in chain_runtime:
-                        chain: _ResolvedChain = cr["chain"]
-                        src_j = chain.source_joint_index
-                        w_src = w_map.get(src_j, 0.0)
-                        if w_src <= _WEIGHT_EPSILON:
-                            continue
-
-                        p_local = _mat4_transform_point(cr["ibm_src"], pos)
-                        t = _vec3_dot(p_local, cr["d_local"]) / cr["d_len_sq"]
-                        if not (_AXIAL_BOUNDARY_EPS < t < 1.0 - _AXIAL_BOUNDARY_EPS):
-                            continue
-
-                        end_j = chain.end_joint_index
-                        w_end = w_map.get(end_j, 0.0) if end_j is not None else 0.0
-                        w_pool = w_src + w_end
-
-                        cr["weight_before_by_joint"][src_j] = (
-                            cr["weight_before_by_joint"].get(src_j, 0.0) + w_src
-                        )
-                        if end_j is not None and w_end > _WEIGHT_EPSILON:
-                            cr["weight_before_by_joint"][end_j] = (
-                                cr["weight_before_by_joint"].get(end_j, 0.0) + w_end
-                            )
-
-                        w_map.pop(src_j, None)
-                        if end_j is not None:
-                            w_map.pop(end_j, None)
-
-                        stations = cr["stations"]
-                        if t >= stations[-1][0]:
-                            j_hi = stations[-1][1]
-                            w_map[j_hi] = w_map.get(j_hi, 0.0) + w_pool
-                            cr["weight_after_by_joint"][j_hi] = (
-                                cr["weight_after_by_joint"].get(j_hi, 0.0) + w_pool
-                            )
-                        else:
-                            seg_i = 0
-                            for idx_s in range(len(stations) - 1):
-                                if stations[idx_s][0] <= t <= stations[idx_s + 1][0]:
-                                    seg_i = idx_s
-                                    break
-                            s_lo, j_lo, _ = stations[seg_i]
-                            s_hi, j_hi, _ = stations[seg_i + 1]
-                            u = (t - s_lo) / (s_hi - s_lo)
-                            alpha = _blend_factor(u, interpolation)
-                            w_lo = (1.0 - alpha) * w_pool
-                            w_hi = alpha * w_pool
-                            if w_lo > _WEIGHT_EPSILON:
-                                w_map[j_lo] = w_map.get(j_lo, 0.0) + w_lo
-                                cr["weight_after_by_joint"][j_lo] = (
-                                    cr["weight_after_by_joint"].get(j_lo, 0.0) + w_lo
-                                )
-                            if w_hi > _WEIGHT_EPSILON:
-                                w_map[j_hi] = w_map.get(j_hi, 0.0) + w_hi
-                                cr["weight_after_by_joint"][j_hi] = (
-                                    cr["weight_after_by_joint"].get(j_hi, 0.0) + w_hi
-                                )
-
-                        cr["redistributed_vertices"] += 1
-                        vertex_modified = True
-
-                    if vertex_modified:
-                        packed_j, packed_w, truncated = _pack_four_influences(w_map)
-                        new_joints_data.append(packed_j)
-                        new_weights_data.append(packed_w)
-                        err = abs(sum(packed_w) - 1.0)
-                        if err > max_weight_sum_error:
-                            max_weight_sum_error = err
-                        prim_redistributed += 1
-                        if truncated:
-                            prim_truncated += 1
-                    else:
-                        new_joints_data.append(
-                            (int(j_tuple[0]), int(j_tuple[1]), int(j_tuple[2]), int(j_tuple[3]))
-                        )
-                        new_weights_data.append(
-                            (float(w_tuple[0]), float(w_tuple[1]), float(w_tuple[2]), float(w_tuple[3]))
-                        )
-                        prim_untouched += 1
-
-                total_vertices_inspected += v_count
-                total_redistributed += prim_redistributed
-                total_untouched += prim_untouched
-                total_truncated += prim_truncated
-
-                if prim_redistributed > 0:
-                    orig_j_comp = joints_acc_meta["componentType"]
-                    out_j_comp = (
-                        COMPONENT_UNSIGNED_SHORT
-                        if (orig_j_comp == COMPONENT_UNSIGNED_SHORT or joint_count_after > 256)
-                        else COMPONENT_UNSIGNED_BYTE
-                    )
-                    new_j_acc = buf_builder.add_accessor(
-                        new_joints_data, out_j_comp, "VEC4", target=34962
-                    )
-                    new_w_acc = buf_builder.add_accessor(
-                        new_weights_data, COMPONENT_FLOAT, "VEC4", target=34962
-                    )
-                    prim["attributes"]["JOINTS_0"] = new_j_acc
-                    prim["attributes"]["WEIGHTS_0"] = new_w_acc
-
-                per_primitive_report.append(
-                    {
-                        "mesh_index": mesh_idx,
-                        "primitive_index": prim_idx,
-                        "total_vertices": v_count,
-                        "redistributed_vertices": prim_redistributed,
-                        "untouched_vertices": prim_untouched,
-                        "truncated_to_4_influences": prim_truncated,
-                    }
-                )
-
-        if not found_skinned_primitive:
-            raise TwistInputError(
-                f"Invalid glTF input: meshes referencing skin {target_skin_idx} "
-                "contain no primitive with POSITION, JOINTS_0, and WEIGHTS_0 attributes."
-            )
-
-        buf_builder.commit()
-
-    per_chain_weight_report: list[dict[str, Any]] = []
-    for cr in chain_runtime:
-        chain = cr["chain"]
-        before_named = {
-            str(out_nodes[out_joints[j]].get("name") or f"joint_{j}"): round(w, 6)
-            for j, w in sorted(cr["weight_before_by_joint"].items())
-        }
-        after_named = {
-            str(out_nodes[out_joints[j]].get("name") or f"joint_{j}"): round(w, 6)
-            for j, w in sorted(cr["weight_after_by_joint"].items())
-        }
-        per_chain_weight_report.append(
+    for plan_index in sorted(vertices_of_plan):
+        plan = plans[plan_index]
+        chain = plan.chain
+        chains_report.append(
             {
-                "chain": chain.name,
-                "redistributed_vertices": cr["redistributed_vertices"],
-                "weight_sum_before_by_bone": before_named,
-                "weight_sum_after_by_bone": after_named,
+                "name": chain.name,
+                "source_node_index": chain.source_node,
+                "source_name": chain.source_name,
+                "end_node_index": chain.end_node,
+                "end_name": chain.end_name,
+                "matched_by": chain.matched_by,
+                "segment_length": plan.segment_length,
+                "roll_axis": plan.roll_axis,
+                "roll_axis_vector": list(plan.roll_axis_vector),
+                "axis_aligned": plan.axis_aligned,
+                "added_bones": [bone["name"] for bone in plan.bone_nodes],
+                "existing_twist_bones": [
+                    str(nodes[n].get("name") or f"node_{n}")
+                    for n in plan.helper_nodes
+                    if n in joints_in_use
+                ],
+                "redistributed_vertices": vertices_of_plan[plan_index],
             }
         )
+        for k, bone in enumerate(plan.bone_nodes):
+            bone_key = -(plan_index * MAX_TWIST_COUNT + k + 1)
+            frac = (k + 1) / float(twist_count + 1)
+            added_bones.append(
+                {
+                    "chain": chain.name,
+                    "name": bone["name"],
+                    "node_index": node_of_bone[bone_key],
+                    "joint_index": main_joint_of_bone.get(bone_key),
+                    "parent_node_index": plan.parent_node,
+                    "parent_name": str(nodes[plan.parent_node].get("name") or f"node_{plan.parent_node}"),
+                    "axial_fraction": frac,
+                    "translation": list(bone["translation"]),
+                    "rotation": list(bone["rotation"]),
+                }
+            )
+            roll_drives.append(
+                {
+                    "chain": chain.name,
+                    "target_node_index": node_of_bone[bone_key],
+                    "target_name": bone["name"],
+                    "roll_source_node_index": chain.end_node,
+                    "roll_source_name": chain.end_name,
+                    "roll_weight": frac,
+                    "roll_axis": plan.roll_axis,
+                    "roll_axis_vector": list(plan.roll_axis_vector),
+                    "axis_aligned": plan.axis_aligned,
+                    "vrmc_node_constraint_emitted": emit_constraints,
+                }
+            )
 
-    diff_report: dict[str, Any] = {
+    total_redistributed = sum(entry["redistributed_vertices"] for entry in skins_report)
+    main_report = next(e for e in skins_report if e["skin_index"] == main_result_skin)
+    report: dict[str, Any] = {
         "schema_version": REPORT_SCHEMA_VERSION,
-        "skin_index": target_skin_idx,
+        "skin_index": main_result_skin,
         "twist_count_per_chain": twist_count,
         "interpolation": interpolation,
         "emit_constraints": emit_constraints,
         "chains": chains_report,
-        "added_bones": added_bones_report,
-        "roll_drives": roll_drives_report,
+        "added_bones": added_bones,
+        "roll_drives": roll_drives,
+        "skins": skins_report,
+        "skipped": skipped,
         "weight_redistribution": {
-            "total_vertices_inspected": total_vertices_inspected,
+            "total_vertices_inspected": inspected,
             "redistributed_vertices": total_redistributed,
-            "untouched_vertices": total_untouched,
-            "truncated_to_4_influences": total_truncated,
-            "max_weight_sum_error": max_weight_sum_error,
-            "per_chain": per_chain_weight_report,
-            "per_primitive": per_primitive_report,
+            "untouched_vertices": inspected - total_redistributed,
+            "truncated_to_4_influences": without_slot,
+            "max_weight_sum_error": largest_error,
+            "per_primitive": per_primitive,
         },
         "summary": {
-            "chains_processed": len(resolved_chains),
-            "bones_added": len(added_bones_report),
-            "constraints_emitted": len(roll_drives_report) if emit_constraints else 0,
+            "chains_processed": len(chains_report),
+            "bones_added": len(added_bones),
+            "constraints_emitted": len(roll_drives) if emit_constraints else 0,
             "redistributed_vertices": total_redistributed,
-            "untouched_vertices": total_untouched,
-            "joint_count_before": joint_count_before,
-            "joint_count_after": joint_count_after,
+            "untouched_vertices": inspected - total_redistributed,
+            "joint_count_before": main_report["joint_count_before"],
+            "joint_count_after": main_report["joint_count_after"],
         },
     }
-    if decoded_buffers is None:
-        diff_report["weight_redistribution"]["skipped"] = True
-        diff_report["weight_redistribution"]["skip_reason"] = binary_skip_reason
-        diff_report["warnings"] = [
-            "GLB embedded binary buffer (or missing data-URI buffers) detected: "
-            "twist bone nodes and VRMC_node_constraint roll drives were added in "
-            "JSON, while skin.joints/inverseBindMatrices expansion and "
-            "JOINTS_0/WEIGHTS_0 vertex weight redistribution were skipped because "
-            "modifying binary buffer data is out of scope."
-        ]
-    return result, diff_report
+    extensions = gltf.get("extensions")
+    if emit_constraints and isinstance(extensions, Mapping) and "VRMC_vrm" not in extensions and "VRM" in extensions:
+        report["vrm0_note"] = (
+            "VRM 0.x itself has no node constraints. Apps that do not read "
+            "VRMC_node_constraint keep the new bones still, and the model looks as before."
+        )
+    return result, out_bin, report
 
 
-def build_not_applied_report(error: ChainNotFoundError) -> dict[str, Any]:
-    """Report for a model that has no usable target chain, so nothing was added."""
+def _not_applied_report(
+    reason: str, detail: str, skipped: Sequence[Mapping[str, Any]] = ()
+) -> dict[str, Any]:
+    """Report for a model that was left as it is."""
     return {
         "schema_version": REPORT_SCHEMA_VERSION,
-        "not_applied": {"reason": "target_chain_not_found", "detail": str(error)},
+        "not_applied": {"reason": reason, "detail": detail},
         "chains": [],
         "added_bones": [],
         "roll_drives": [],
+        "skipped": [dict(entry) for entry in skipped],
         "summary": {
             "chains_processed": 0,
             "bones_added": 0,
@@ -1937,20 +2146,32 @@ def build_not_applied_report(error: ChainNotFoundError) -> dict[str, Any]:
             "untouched_vertices": 0,
             "joint_count_before": 0,
             "joint_count_after": 0,
-            "not_applied": "target_chain_not_found",
+            "not_applied": reason,
         },
     }
+
+
+def build_not_applied_report(error: ChainNotFoundError) -> dict[str, Any]:
+    """Report for a model that has no usable target chain, so nothing was added."""
+    return _not_applied_report("target_chain_not_found", str(error))
 
 # ---------------------------------------------------------------------------
 # LBS evaluation & cross-section collapse measurement (for verification)
 # ---------------------------------------------------------------------------
 
 
-_CARDINAL_AXIS_VECTORS: dict[str, tuple[float, float, float]] = {
-    "X": (1.0, 0.0, 0.0),
-    "Y": (0.0, 1.0, 0.0),
-    "Z": (0.0, 0.0, 1.0),
-}
+def _delta_in_other_node(
+    delta: Sequence[float], source: Mapping[str, Any], target: Mapping[str, Any]
+) -> tuple[float, float, float, float]:
+    """Express a rotation given in ``source``'s rest frame in ``target``'s rest frame."""
+
+    def conjugate(q: Sequence[float]) -> tuple[float, float, float, float]:
+        return (-q[0], -q[1], -q[2], q[3])
+
+    rest_s = _quat_normalize(source.get("rotation") or (0.0, 0.0, 0.0, 1.0))
+    rest_t = _quat_normalize(target.get("rotation") or (0.0, 0.0, 0.0, 1.0))
+    between = _quat_mul(conjugate(rest_t), rest_s)
+    return _quat_mul(_quat_mul(between, delta), conjugate(between))
 
 
 def evaluate_lbs_positions(
@@ -1998,6 +2219,7 @@ def evaluate_lbs_positions(
                 weight = float(roll_spec.get("weight", 1.0))
                 src_delta = effective_deltas.get(src_node)
                 if src_delta is not None:
+                    src_delta = _delta_in_other_node(src_delta, nodes[src_node], node)
                     roll_angle = _extract_roll_angle(src_delta, axis_vec)
                     effective_deltas[n_idx] = quat_from_axis_angle(axis_vec, weight * roll_angle)
             else:
@@ -2009,6 +2231,7 @@ def evaluate_lbs_positions(
                     weight = float(meta["roll_weight"])
                     src_delta = effective_deltas.get(src_node)
                     if src_delta is not None:
+                        src_delta = _delta_in_other_node(src_delta, nodes[src_node], node)
                         roll_angle = _extract_roll_angle(src_delta, axis_vec)
                         effective_deltas[n_idx] = quat_from_axis_angle(axis_vec, weight * roll_angle)
 
@@ -2214,8 +2437,9 @@ def dry_run_twist_file(
         except glb_io.GlbError as exc:
             raise TwistInputError(str(exc)) from exc
 
-        converted_gltf, raw_report = generate_twist_bones(
+        converted_gltf, out_bin, raw_report = generate_twist_bones_with_bin(
             glb_doc.gltf,
+            glb_doc.bin_chunk,
             chains=chains,
             twist_count=twist_count,
             skin_index=skin_index,
@@ -2229,7 +2453,7 @@ def dry_run_twist_file(
             ]
 
         try:
-            out_glb_bytes = glb_io.build_glb(converted_gltf, glb_doc.bin_chunk)
+            out_glb_bytes = glb_io.build_glb(converted_gltf, out_bin)
         except glb_io.GlbError as exc:
             raise TwistInputError(
                 f"Failed to build output GLB '{out_path}': {exc}"
@@ -2363,7 +2587,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--skin-index",
         type=int,
         default=None,
-        help="Index of the glTF skin to convert (default: 0).",
+        help="Index of the glTF skin to convert (default: every skin that has the chain).",
     )
     parser.add_argument(
         "--interpolation",
@@ -2434,6 +2658,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"{s['untouched_vertices']} untouched, "
         f"{s['constraints_emitted']} VRMC_node_constraint(s) emitted."
     )
+    if "not_applied" in report:
+        print(f"Left unchanged: {report['not_applied']['detail']}")
     print(f"Converted JSON: {out_path}")
     print(f"Diff report:    {rep_path}")
     return 0

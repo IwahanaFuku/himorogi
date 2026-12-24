@@ -56,6 +56,28 @@ function summarizeItem(item) {
   return String(item);
 }
 
+const CHAIN_NAMES = {
+  forearm: '前腕', left_forearm: '左の前腕', right_forearm: '右の前腕',
+  shin: 'すね', left_shin: '左のすね', right_shin: '右のすね',
+};
+
+/** Why twist bones were not added. Everything else means the vertices are unreadable. */
+const TWIST_REASONS = {
+  target_chain_not_found: '腕の骨の並びが見つからない',
+  already_has_twist_bones: '元からある',
+  no_vertices_to_redistribute: '一緒に動く頂点がない',
+  unsupported_extension: '形のデータが圧縮されていて読めない',
+};
+
+function twistNotAdded(entry, otherPartsDone = false) {
+  const why = TWIST_REASONS[entry.reason] || '頂点のデータを読めない';
+  if (otherPartsDone && entry.primitives) {
+    return `${why}部品が ${entry.primitives.length} 個あります。その部品は、腕をひねると元のままつぶれます。`;
+  }
+  const where = entry.chain ? `${CHAIN_NAMES[entry.chain] || entry.chain}: ` : '';
+  return `${where}${why}ので、ねじり用の骨は足していません。`;
+}
+
 /**
  * Extract generated/changed items and unhandled/dropped/skipped/issue items from any stage report.
  */
@@ -98,6 +120,25 @@ export function extractStageItems(stageName, stageReport) {
     return { generated, unhandled };
   }
 
+  if (stageName === 'twist') {
+    for (const chain of stageReport.chains || []) {
+      const moved = chain.existing_twist_bones?.length
+        ? `元からある ${chain.existing_twist_bones.join('、')} の分も移しています。`
+        : '';
+      generated.push({
+        bucket: chain.name,
+        text:
+          `${CHAIN_NAMES[chain.name] || chain.name}: 骨を ${chain.added_bones.length} 本足し、` +
+          `頂点 ${chain.redistributed_vertices} 個をその骨で動かします。${moved}`,
+        raw: chain,
+      });
+    }
+    for (const entry of stageReport.skipped || []) {
+      unhandled.push({ bucket: entry.reason, text: twistNotAdded(entry, !stageReport.not_applied), raw: entry });
+    }
+    return { generated, unhandled };
+  }
+
   // Known generated / changed list keys across all Himorogi stages
   const generatedKeys = [
     ['springs', '生成 SpringBone'],
@@ -107,7 +148,6 @@ export function extractStageItems(stageName, stageReport) {
     ['collider_groups', 'コライダグループ'],
     ['added_bones', '追加ボーン'],
     ['bones_added', '追加ボーン'],
-    ['twist_bones', 'ツイストボーン'],
     ['constraints', '生成 Constraint'],
     ['emitted_constraints', '生成 Constraint'],
     ['changes', '変更項目'],
@@ -396,9 +436,12 @@ function stageNotes(stage, report, unhandledCount) {
       break;
     case 'twist':
       if (report.not_applied) {
-        notes.push('腕の骨の並びが見つからないので、ねじり用の骨は足していません。');
-      } else if (unhandledCount) {
-        notes.push(`「${stageLabel(stage)}」で、変えなかったものか注意が必要なものが ${unhandledCount} 件あります。`);
+        notes.push(twistNotAdded(report.not_applied));
+      } else {
+        notes.push(...(report.skipped || []).map((entry) => twistNotAdded(entry, true)));
+        if (report.vrm0_note) {
+          notes.push('VRM 0.x では、ねじり用の骨を動かせないアプリがあります。そのアプリでは、腕の見た目は元のままです。');
+        }
       }
       break;
     case 'expressions':
