@@ -134,7 +134,7 @@ export async function extractZipEntries(inputBuffer) {
   const cdOffset = view.getUint32(eocdOffset + 16, true);
 
   if (totalEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-    throw new Error('ZIP64 形式の大容量アーカイブは Phase 1 の軽量 ZIP リーダーでは未対応です。展開したフォルダを直接ドロップしてください。');
+    throw new Error('ZIP64 形式の大容量アーカイブは内蔵 ZIP リーダーでは未対応です。展開したフォルダを直接ドロップしてください。');
   }
 
   const entries = [];

@@ -138,7 +138,7 @@ export class ViewportPane {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.hostEl);
 
-    this._setDisplayState('idle', '待機中');
+    this._setDisplayState('idle', '');
     this.updateOverlay(true);
     return this.backendLabel;
   }
@@ -153,7 +153,7 @@ export class ViewportPane {
     this.renderer.setSize(w, h, false);
   }
 
-  _setDisplayState(state, badgeText, loadingDetail = '') {
+  _setDisplayState(state, badgeText) {
     this.displayState = state;
     this.hostEl.dataset.displayState = state;
 
@@ -172,7 +172,7 @@ export class ViewportPane {
     if (this.loadingBannerEl) {
       if (state === 'loading') {
         this.loadingBannerEl.hidden = false;
-        this.loadingBannerEl.textContent = loadingDetail || '全リソース（テクスチャ含む）を読み込み中...';
+        this.loadingBannerEl.textContent = '読み込んでいます';
       } else {
         this.loadingBannerEl.hidden = true;
         this.loadingBannerEl.textContent = '';
@@ -180,21 +180,26 @@ export class ViewportPane {
     }
   }
 
+  _setLoadingProgress(prog) {
+    if (!this.loadingBannerEl || this.displayState !== 'loading') return;
+    const count = prog.itemsTotal > 0 ? ` ${prog.itemsLoaded} / ${prog.itemsTotal}` : '';
+    this.loadingBannerEl.textContent = `読み込んでいます${count}`;
+  }
+
   _updateSdefBanner(sdefInfo) {
     if (!this.sdefBannerEl) return;
     if (sdefInfo && sdefInfo.converted) {
       this.sdefBannerEl.hidden = false;
       this.sdefBannerEl.innerHTML =
-        `<strong>⚠ SDEF 近似表示（中間措置）</strong>: ` +
-        `SDEF ${sdefInfo.sdefVertexCount.toLocaleString()} / ${sdefInfo.totalVertexCount.toLocaleString()} 頂点を` +
-        `表示用コピーのみ BDEF2 へ近似変換済み（原ファイル未変更・恒久修正待ち）`;
+        '関節まわりの変形は、近い形で表示しています。' +
+        `<span class="expert-only">SDEF ${sdefInfo.sdefVertexCount.toLocaleString()} / ${sdefInfo.totalVertexCount.toLocaleString()} 頂点を BDEF2 で近似。元のファイルは変えていません。</span>`;
     } else {
       this.sdefBannerEl.hidden = true;
       this.sdefBannerEl.textContent = '';
     }
   }
 
-  clear(idleNote = '待機中') {
+  clear(idleNote = '') {
     this.loadToken += 1;
     if (this.session) {
       this.scene.remove(this.session.rootGroup);
@@ -221,7 +226,10 @@ export class ViewportPane {
     }
     const height = Math.max(bounds.size.y, 0.4);
     const centerY = bounds.center.y;
-    const dist = Math.max(height * 1.85, 1.8);
+    // Fit the whole model, arms included, with a little room around it.
+    const tanHalf = Math.tan((this.camera.fov * Math.PI) / 360);
+    const fit = Math.max(height * 0.57, (bounds.size.x * 0.53) / (this.camera.aspect || 1));
+    const dist = Math.max(fit / tanHalf + bounds.size.z / 2, 1.8);
     this.controls.target.set(bounds.center.x, centerY, bounds.center.z);
     this.camera.position.set(bounds.center.x, centerY + height * 0.08, bounds.center.z + dist);
     this.camera.near = Math.max(0.05, dist / 200);
@@ -254,22 +262,13 @@ export class ViewportPane {
   async loadVrmBytes(bytes, label, { frameCamera = true } = {}) {
     const token = ++this.loadToken;
     this._updateSdefBanner(null);
-    this._setDisplayState('loading', '読込中 (VRM)...', `VRM 読み込み中: ${label} ...`);
+    this._setDisplayState('loading', '読み込み中');
 
     const nextSession = new VrmViewerSession();
     try {
       const info = await nextSession.loadFromBytes(bytes, label, (prog) => {
         if (token !== this.loadToken) return;
-        const suffix = prog.itemsTotal > 0
-          ? ` (${prog.itemsLoaded}/${prog.itemsTotal} リソース)`
-          : prog.percent != null
-            ? ` (${Math.round(prog.percent)}%)`
-            : '';
-        this._setDisplayState(
-          'loading',
-          `読込中${suffix}`,
-          `VRM / テクスチャ読み込み中: ${label}${suffix}`
-        );
+        this._setLoadingProgress(prog);
       });
 
       if (token !== this.loadToken) {
@@ -299,14 +298,14 @@ export class ViewportPane {
       await new Promise((resolve) => requestAnimationFrame(resolve));
       if (token !== this.loadToken) return null;
 
-      this._setDisplayState('ready', '表示完了 / OK');
+      this._setDisplayState('ready', '');
       this.updateOverlay(true);
       return info;
     } catch (err) {
       nextSession.dispose();
       if (token === this.loadToken) {
         const msg = err instanceof Error ? err.message : String(err);
-        this._setDisplayState('error', '読込エラー');
+        this._setDisplayState('error', 'エラー');
         this.sessionInfo = { kind: 'error', label, detail: msg };
         this.updateOverlay(true);
       }
@@ -317,35 +316,13 @@ export class ViewportPane {
   async loadPmxPackage(pkg, { physicsEnabled = false, frameCamera = true } = {}) {
     const token = ++this.loadToken;
     this._updateSdefBanner(null);
-    this._setDisplayState(
-      'loading',
-      '読込中 (PMX)...',
-      `PMX および全テクスチャ読み込み中: ${pkg.name} ...`
-    );
+    this._setDisplayState('loading', '読み込み中');
 
     const nextSession = new MmdViewerSession();
     try {
       const info = await nextSession.loadFromPackage(pkg, (prog) => {
         if (token !== this.loadToken) return;
-        const countStr = prog.itemsTotal > 0
-          ? ` (${prog.itemsLoaded}/${prog.itemsTotal} リソース到着)`
-          : '';
-        const phaseMap = {
-          'sdef-preprocess': 'SDEF 検査・表示コピー前処理中',
-          'loading-pmx': 'PMX バイナリ解析中',
-          'loading-textures': 'テクスチャ到着待ち',
-          'mesh-parsed-waiting-textures': 'メッシュ構築完了・テクスチャ到着待ち',
-          'waiting-textures': '全テクスチャ到着待ち (LoadingManager)',
-          'decoding-textures': 'テクスチャデコード確認中',
-          'resources-complete': '全リソース到着完了',
-          'texture-error': 'テクスチャ読込一部エラーあり・継続中',
-        };
-        const phaseLabel = phaseMap[prog.phase] || 'リソース読み込み中';
-        this._setDisplayState(
-          'loading',
-          `読込中${countStr}`,
-          `${phaseLabel}: ${pkg.name}${countStr}`
-        );
+        this._setLoadingProgress(prog);
       });
 
       if (token !== this.loadToken) {
@@ -381,8 +358,8 @@ export class ViewportPane {
       this._updateSdefBanner(info.sdefInfo);
       const texFailed = info.resourceStats?.failedUrls?.length || 0;
       const readyLabel = texFailed > 0
-        ? `表示完了 (テクスチャ欠損 ${texFailed}件)`
-        : '表示完了 / OK';
+        ? `画像不足 ${texFailed}`
+        : '';
       this._setDisplayState('ready', readyLabel);
       this.updateOverlay(true);
       return info;
@@ -390,7 +367,7 @@ export class ViewportPane {
       nextSession.dispose();
       if (token === this.loadToken) {
         const msg = err instanceof Error ? err.message : String(err);
-        this._setDisplayState('error', '読込エラー');
+        this._setDisplayState('error', 'エラー');
         this.sessionInfo = { kind: 'error', label: pkg.name, detail: msg };
         this.updateOverlay(true);
       }
@@ -595,34 +572,27 @@ export class ViewportPane {
 
   updateOverlay(force = false) {
     if (!this.overlayEl) return;
+    this.overlayEl.dataset.kind = this.displayState === 'loading' ? 'loading' : this.sessionInfo?.kind || 'empty';
     const lightSpec = this.lighting ? this.lighting.getActiveSpec() : null;
     const lightLine = lightSpec ? `Light: ${lightSpec.label} (${lightSpec.summary})` : '';
 
-    if (this.displayState === 'loading') {
-      this.overlayEl.innerHTML =
-        `<div><strong>${escapeHtml(this.title)} — 読み込み中</strong></div>` +
-        `<div class="mono">LoadingManager 完了待ち（テクスチャ到着後に表示完了になります）</div>`;
-      return;
-    }
-
-    if (!this.sessionInfo) {
-      this.overlayEl.innerHTML =
-        `<div><strong>${escapeHtml(this.title)}</strong></div>` +
-        `<div class="mono">モデル未読込 | ${escapeHtml(lightLine)}</div>`;
+    // The loading banner and the empty stage speak for themselves.
+    if (this.displayState === 'loading' || !this.sessionInfo) {
+      this.overlayEl.textContent = '';
       return;
     }
 
     if (this.sessionInfo.kind === 'error') {
       this.overlayEl.innerHTML =
-        `<div><strong>${escapeHtml(this.title)} — エラー</strong></div>` +
-        `<div class="mono">${escapeHtml(this.sessionInfo.detail)}</div>`;
+        `<div><strong>表示できませんでした</strong></div>` +
+        `<div>${escapeHtml(this.sessionInfo.detail)}</div>`;
       return;
     }
 
     if (this.sessionInfo.kind === 'info') {
       this.overlayEl.innerHTML =
         `<div><strong>${escapeHtml(this.sessionInfo.label)}</strong></div>` +
-        `<div class="mono">${escapeHtml(this.sessionInfo.detail)}</div>`;
+        `<div>${escapeHtml(this.sessionInfo.detail)}</div>`;
       return;
     }
 

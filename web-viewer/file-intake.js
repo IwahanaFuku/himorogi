@@ -205,7 +205,7 @@ function pickPrimaryModelFromEntries(entries, sourceKind, sourceLabel) {
 
   // Check if user dropped an unsupported .pmd file
   if (entries.some((e) => getExtLower(e.name) === '.pmd')) {
-    throw new Error('PMD 形式は規約ゲートおよび Phase 1 対象外です。PMX 2.0/2.1 または VRM / GLB ファイルを選択してください。');
+    throw new Error('PMD 形式は未対応です。PMX 2.0/2.1 または VRM / GLB ファイルを選択してください。');
   }
 
   throw new Error('対応形式（.vrm / .glb / .gltf / .json / .pmx / .zip）のモデルファイルが見つかりませんでした。');
