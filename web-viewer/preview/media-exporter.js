@@ -558,7 +558,7 @@ export class ViewportVideoRecorder {
         this._stopPromiseReject = null;
         res(result);
       } else if (typeof opts.onAutoStopped === 'function') {
-        opts.onAutoStopped(result);
+        opts.onAutoStopped(result, null);
       }
     };
 
@@ -568,7 +568,7 @@ export class ViewportVideoRecorder {
     if (durationSec > 0) {
       this.autoStopTimer = setTimeout(() => {
         if (this.recording) {
-          this.stop().catch(() => {});
+          this.stop().then((result) => onAutoStopped?.(result, null), (err) => onAutoStopped?.(null, err));
         }
       }, Math.max(500, Math.round(durationSec * 1000)));
     }
