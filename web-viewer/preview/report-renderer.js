@@ -383,10 +383,10 @@ function stageNotes(stage, report, unhandledCount, convertedVersion) {
   const notes = [];
   switch (stage) {
     case 'version':
-      if ((report.coordinate_and_unit_rules || []).some(
-        (rule) => rule.rule_id === 'gltf_forward_axis_convention' && rule.direction === '0.x->1.0'
-      )) {
-        notes.push('モデルの向きは変えていません。VRM 1.0 のアプリでは後ろ向きに表示されます。');
+      if (report.orientation?.status === 'rotated') {
+        notes.push(`モデルを 180 度回して、VRM ${report.target_version} の向きに合わせました。形は変わっていません。`);
+      } else if (report.orientation) {
+        notes.push(`モデルの向きは変えられませんでした。VRM ${report.target_version} のアプリでは後ろ向きに表示されます。`);
       }
       if (count('information_loss')) notes.push(`変換先に置き場所がなく、失われた情報が ${count('information_loss')} 件あります。`);
       if (count('kept_unconvertible')) notes.push(`変換できない情報 ${count('kept_unconvertible')} 件は、ファイルの中に控えとして残しました。`);

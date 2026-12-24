@@ -200,10 +200,24 @@ def _run_single_file_stage(
     text_report_path: Path | None,
     extra_protected_inputs: Sequence[tuple[str, Path]],
     indent: int,
-    transform: Callable[[Any], tuple[dict[str, Any], dict[str, Any]]],
+    transform: Callable[[Any], tuple[dict[str, Any], dict[str, Any]]] | None = None,
+    transform_with_bin: (
+        Callable[[Any, bytes | None], tuple[dict[str, Any], bytes | None, dict[str, Any]]] | None
+    ) = None,
     text_formatter: Callable[[Mapping[str, Any]], str] | None = None,
 ) -> dict[str, Any]:
-    """Shared safe file pipeline for single-file glTF JSON / GLB (.vrm/.glb) conversion stages."""
+    """Shared safe file pipeline for single-file glTF JSON / GLB (.vrm/.glb) conversion stages.
+
+    A stage gives ``transform`` when it only edits the glTF JSON, or
+    ``transform_with_bin`` when it also edits the GLB BIN chunk.
+    """
+
+    def run(gltf: Any, bin_chunk: bytes | None) -> tuple[dict[str, Any], bytes | None, dict[str, Any]]:
+        if transform_with_bin is not None:
+            return transform_with_bin(gltf, bin_chunk)
+        converted, stage_report = transform(gltf)
+        return converted, bin_chunk, stage_report
+
     valid_indent = _validate_indent(indent)
 
     output_targets: list[tuple[str, Path]] = [("output", output_path)]
@@ -219,8 +233,8 @@ def _run_single_file_stage(
 
     if glb_io.is_glb_path(input_path):
         glb_doc = glb_io.read_glb_file(input_path)
-        converted_gltf, raw_report = transform(glb_doc.gltf)
-        output_glb_bytes = glb_io.build_glb(converted_gltf, glb_doc.bin_chunk)
+        converted_gltf, out_bin, raw_report = run(glb_doc.gltf, glb_doc.bin_chunk)
+        output_glb_bytes = glb_io.build_glb(converted_gltf, out_bin)
 
         report = dict(raw_report)
         if glb_doc.unknown_chunks:
@@ -251,7 +265,7 @@ def _run_single_file_stage(
         return report
 
     gltf_data = _load_json_file(input_path, label="input glTF JSON")
-    converted_gltf, report = transform(gltf_data)
+    converted_gltf, _, report = run(gltf_data, None)
 
     writes: list[tuple[Path, str]] = [
         (output_path, _serialize_json(converted_gltf, indent=valid_indent, label="converted glTF"))
@@ -812,10 +826,13 @@ def _cmd_version(args: argparse.Namespace) -> int:
         else convert_version.DEFAULT_MAPPING_PATH
     )
 
-    def _transform(gltf: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-        return convert_version.convert_version(
+    def _transform(
+        gltf: Any, bin_chunk: bytes | None
+    ) -> tuple[dict[str, Any], bytes | None, dict[str, Any]]:
+        return convert_version.convert_version_with_bin(
             gltf,
-            target_version=args.target,
+            bin_chunk,
+            args.target,
             mapping_path=args.mapping,
         )
 
@@ -826,7 +843,7 @@ def _cmd_version(args: argparse.Namespace) -> int:
         text_report_path=txt_path,
         extra_protected_inputs=[("mapping file", map_path)],
         indent=args.indent,
-        transform=_transform,
+        transform_with_bin=_transform,
         text_formatter=convert_version.format_version_report_text,
     )
     s = report["summary"]

@@ -38,7 +38,7 @@
   "coordinate_and_unit_rules": {
     "gltf_forward_axis_convention": {
       "domain": "coordinate_system",
-      "description": "VRM 0.x avatars face -Z in glTF right-handed space while VRM 1.0 avatars face +Z (180-degree Y-axis rotation). Dict-level conversion transforms VRM JSON vectors explicitly; binary mesh/node buffers are out of scope.",
+      "description": "VRM 0.x avatars face -Z in glTF right-handed space while VRM 1.0 avatars face +Z (180-degree Y-axis rotation). The whole model (nodes, vertices, morph targets, inverse bind matrices, animations) is turned with it; see report.orientation for the outcome.",
       "v0_forward": [0.0, 0.0, -1.0],
       "v1_forward": [0.0, 0.0, 1.0],
       "xz_flip_scale": [-1.0, 1.0, -1.0]
@@ -71,9 +71,9 @@
     },
     "spring_bone_vector_axis": {
       "domain": "springBone",
-      "description": "VRM 0.x secondaryAnimation collider offset and gravityDir are {x,y,z} objects in VRM 0.x -Z-forward glTF space; VRM 1.0 VRMC_springBone collider offset/tail and joint gravityDir are [x,y,z] arrays in VRM 1.0 +Z-forward glTF space. Conversion applies a 180-degree Y-axis rotation ([-x, y, -z], involutory) and keeps radius/hitRadius in meters.",
-      "v0_to_v1_axis_scale": [-1.0, 1.0, -1.0],
-      "v1_to_v0_axis_scale": [-1.0, 1.0, -1.0],
+      "description": "VRM 0.x secondaryAnimation collider offset and gravityDir are {x,y,z} objects holding raw Unity left-handed values (UniVRM 0.x writes them without converting axes); VRM 1.0 VRMC_springBone collider offset/tail and joint gravityDir are [x,y,z] arrays in VRM 1.0 +Z-forward glTF space. Conversion negates X (involutory: [-x, y, z]), as UniVRM MigrateVector3 does, and keeps radius/hitRadius in meters.",
+      "v0_to_v1_axis_scale": [-1.0, 1.0, 1.0],
+      "v1_to_v0_axis_scale": [-1.0, 1.0, 1.0],
       "unit": "meters"
     },
     "spring_bone_parameter_scale": {

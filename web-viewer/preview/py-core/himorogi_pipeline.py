@@ -1075,7 +1075,8 @@ def _format_stage_headline(stage: str, summary: Mapping[str, Any]) -> str:
         return (
             f"converted={summary.get('converted_count', 0)}, "
             f"kept_unconvertible={summary.get('kept_unconvertible_count', 0)}, "
-            f"information_loss={summary.get('information_loss_count', 0)}"
+            f"information_loss={summary.get('information_loss_count', 0)}, "
+            f"orientation={summary.get('orientation')}"
         )
     return json.dumps(dict(summary), ensure_ascii=False, sort_keys=True)
 
@@ -1088,8 +1089,12 @@ def _invoke_stage(
     presets_base_dir: Path | None,
     last_expressions_report: Mapping[str, Any] | None,
     overrides: Mapping[str, Any] | str | Path | None = None,
+    glb_bin: list[bytes | None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], tuple[str, str] | None]:
     """Call the existing module's public API for a single stage.
+
+    ``glb_bin`` is a one-item list holding the GLB BIN chunk. The ``version``
+    stage turns the model and replaces the item; no other stage touches it.
 
     Returns ``(next_gltf, stage_report, soft_failure)`` where ``soft_failure``
     is ``(error_type, reason)`` if a diagnostic stage tripped a configured fail
@@ -1272,11 +1277,14 @@ def _invoke_stage(
         map_path = _resolve_option_path(
             options.get("mapping_path"), presets_base_dir=presets_base_dir
         )
-        out_gltf, report = convert_version.convert_version(
+        out_gltf, out_bin, report = convert_version.convert_version_with_bin(
             stage_input,
-            target_version=options.get("target_version", "auto"),
+            glb_bin[0] if glb_bin is not None else None,
+            options.get("target_version", "auto"),
             mapping_path=map_path,
         )
+        if glb_bin is not None:
+            glb_bin[0] = out_bin
         return out_gltf, report, None
 
     raise PresetValidationError(f"Unsupported stage '{stage}'.")
@@ -1328,6 +1336,7 @@ def _execute_pipeline(
     include_stage_reports: bool = False,
     collect_intermediates: bool = False,
     overrides: Mapping[str, Any] | str | Path | None = None,
+    glb_bin: list[bytes | None] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any], list[dict[str, Any]]]:
     """Execute a pre-validated preset over a deep-copied glTF dict."""
     if not isinstance(gltf, Mapping):
@@ -1382,6 +1391,7 @@ def _execute_pipeline(
                 presets_base_dir=presets_base_dir,
                 last_expressions_report=last_expressions_report,
                 overrides=overrides,
+                glb_bin=glb_bin,
             )
         except Exception as exc:
             err_type = type(exc).__name__
@@ -1802,6 +1812,7 @@ def run_pipeline_file(
             )
 
     # 4. Execute stages.
+    glb_bin = [glb_bin_chunk]
     final_gltf, report, intermediates = _execute_pipeline(
         gltf_data,
         validated_preset,
@@ -1810,6 +1821,7 @@ def run_pipeline_file(
         include_stage_reports=include_stage_reports,
         collect_intermediates=int_dir is not None,
         overrides=overrides,
+        glb_bin=glb_bin,
     )
 
     output_written = final_gltf is not None and out_p is not None
@@ -1827,7 +1839,7 @@ def run_pipeline_file(
     if output_written and out_p is not None:
         if is_glb_input:
             try:
-                glb_out_bytes = glb_io.build_glb(final_gltf, glb_bin_chunk)
+                glb_out_bytes = glb_io.build_glb(final_gltf, glb_bin[0])
             except glb_io.GlbError as exc:
                 raise PipelineInputError(
                     f"Failed to build output GLB '{out_p}': {exc}"
