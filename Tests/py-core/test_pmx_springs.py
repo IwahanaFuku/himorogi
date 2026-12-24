@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import convert_pmx as cp  # noqa: E402
 import pmx_fixture as fx  # noqa: E402
 import vrm_output_verify  # noqa: E402
-from pmx_springs import load_physics_rules  # noqa: E402
+from pmx_springs import _distance_to_segment, load_physics_rules  # noqa: E402
 
 U = cp.SCALE
 GRAVITY = 98 * U / 60
@@ -161,6 +161,90 @@ class SpringTest(unittest.TestCase):
             got = {self.chain(f"裾{c}_0")["joints"][row]["stiffness"] for c in range(8)}
             self.assertEqual(len(got), 1)
             self.assertAlmostEqual(got.pop(), RULES["sheet_stiffness"] * sum(p[row] for p in plain) / 8, places=2)
+
+    def skirt(self, columns=8, rows=3, flat=False, joined=True, radius=2.2):
+        """Thighs as capsules and a ring of straight chains around them."""
+        model = self.model = fx.humanoid()
+        model.rigid_bodies, model.joints = [], []
+        for side in "左右":
+            hip, knee = model.position(side + "足"), model.position(side + "ひざ")
+            middle = [(a + b) / 2 for a, b in zip(hip, knee)]
+            model.body(side + "足", side + "足", middle, size=(0.6, math.dist(hip, knee) - 0.6, 0))
+        waist = model.body("腰", "下半身", (0, 11.7, 0), shape=0, size=(0.5, 0, 0))
+        faces, rings = [], [[] for _ in range(rows)]
+        for c in range(columns):
+            angle = 2 * math.pi * c / columns
+            x, z = radius * math.sin(angle), -radius * math.cos(angle)
+            parent, held = "下半身", waist
+            for r in range(rows):
+                bone, y = f"裾{c}_{r}", 11.5 - 1.5 * r
+                model.bones.append((bone, parent, (x, y, z), {}))
+                faces += model.box((x, y, z), (x, y - 1.5, z), 0.1, lambda t, b=bone: (0, [b], [1.0]))
+                body = model.body(bone, bone, (x, y - 0.75, z), size=(0.1, 1.3, 0), mode=1, group=1, mask=0xFFFD)
+                model.joint(held, body, (x, y, z))
+                rings[r].append(body)
+                parent, held = "下半身" if flat else bone, body
+        for ring in rings if joined else []:
+            for a, b in zip(ring, ring[1:] + ring[:1]):
+                model.joint(a, b, (0, 10, 0))
+        model.materials[0]["faces"] = model.materials[0]["faces"] + faces
+
+    def test_a_skirt_with_all_bones_on_one_parent(self):
+        """Order known from the joints only: the result is that of a skirt with a hierarchy."""
+        self.skirt()
+        self.convert()
+        wanted = self.gltf
+        self.assertEqual(self.log["parents_from_joints"], {})
+        self.skirt(flat=True)
+        self.convert()
+        self.assertEqual(self.gltf, wanted)
+        self.assertEqual(len(self.log["parents_from_joints"]), 16)
+        self.assertEqual(self.log["parents_from_joints"]["裾3_2"], "裾3_1")
+
+    def test_neighbours_joined_sideways_stay_neighbours(self):
+        self.skirt(rows=1)
+        self.convert()
+        self.assertEqual(self.log["parents_from_joints"], {})
+        self.assertEqual(len(self.ext["springs"]), 8)
+
+    def capsules(self, spring):
+        """(start, end, radius) in the world of every capsule that the chain can touch."""
+        found = []
+        for group in spring.get("colliderGroups", []):
+            for c in self.ext["colliderGroups"][group]["colliders"]:
+                collider = self.ext["colliders"][c]
+                shape, origin = collider["shape"].get("capsule"), self.world(collider["node"])
+                if shape:
+                    found.append((*([a + b for a, b in zip(origin, shape[k])] for k in ("offset", "tail")),
+                                  shape["radius"]))
+        return found
+
+    def test_legs_get_wider_colliders_towards_a_skirt(self):
+        self.skirt()
+        self.convert()
+        plain, wide = 0.6 * U, 0.6 * U * RULES["leg_cover"]["wider"]
+        radii = {c: {round(r, 5) for *_, r in self.capsules(self.chain(f"裾{c}_0"))} for c in range(8)}
+        self.assertEqual(radii[0], {round(wide, 5)})  # in front
+        self.assertEqual(radii[2], {round(wide, 5)})  # at the side
+        self.assertEqual(radii[4], {round(plain, 5)})  # behind
+        # In front some lie across the thigh, from the middle outwards. None reaches further
+        # forward than the thigh.
+        front = self.capsules(self.chain("裾0_0"))
+        self.assertTrue(any(abs(a[1] - b[1]) < 1e-6 and abs(abs(a[0] - b[0]) - 1.8 * U) < 1e-5 for a, b, _ in front))
+        for a, b, r in front:
+            self.assertLessEqual(max(a[2], b[2]) + r, plain + 0.1 * U + 1e-5)
+        # Nothing is pushed in the pose of the file, and every radius is still allowed.
+        for spring in self.ext["springs"]:
+            for before, joint in zip(spring["joints"], spring["joints"][1:]):
+                tip = self.world(joint["node"])
+                for a, b, r in self.capsules(spring):
+                    self.assertGreaterEqual(_distance_to_segment(tip, a, b) - r - before["hitRadius"], -1e-5)
+
+    def test_only_sheets_get_leg_covers(self):
+        self.skirt(joined=False)
+        self.convert()
+        self.assertEqual(self.log["leg_covers"], [])
+        self.assertEqual({round(r, 5) for s in self.ext["springs"] for *_, r in self.capsules(s)}, {round(0.6 * U, 5)})
 
     def test_only_a_long_chain_gets_harder_towards_its_tip(self):
         for name, x, steps in (("短", 0, 3), ("長", 1, 7)):
