@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "source_shader": "Poiyomi",
+  "source_shader_variants": [],
   "target_shader": "MToon",
   "target_spec": "VRMC_materials_mtoon",
   "description": "Conversion rules from Poiyomi Toon Shader to MToon (glTF 2.0 / VRMC_materials_mtoon). Only properties with verified public names and clear 1-to-1 semantics are included; unmapped properties are handled by the engine.",
@@ -17,7 +18,10 @@
       "transform": "color",
       "params": {
         "output_channels": 4,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "Poiyomi main RGBA tint color (_Color) clamped to glTF baseColorFactor RGBA [0.0, 1.0], preserving color and alpha."
@@ -54,7 +58,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "Poiyomi shadow tint color (_ShadowTint) converted to VRMC_materials_mtoon shadeColorFactor RGB [0.0, 1.0] (alpha dropped)."
@@ -71,7 +78,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "Poiyomi primary HDR RGBA emission color (_EmissionColor) converted to glTF emissiveFactor RGB [0.0, 1.0] (alpha dropped, HDR clamped)."
@@ -94,7 +104,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "Poiyomi outline RGBA color (_LineColor) converted to VRMC_materials_mtoon outlineColorFactor RGB [0.0, 1.0] (alpha dropped)."
@@ -111,7 +124,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "Poiyomi primary MatCap RGBA tint (_MatcapColor) converted to VRMC_materials_mtoon matcapFactor RGB [0.0, 1.0] (alpha dropped)."

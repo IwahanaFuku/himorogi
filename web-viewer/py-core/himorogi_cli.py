@@ -57,6 +57,7 @@ import convert_springbone
 import convert_twist
 import convert_version
 import glb_io
+import himorogi_overrides
 import vrm_lint
 import vrm_output_verify
 
@@ -714,6 +715,7 @@ def _cmd_springbone(args: argparse.Namespace) -> int:
         if args.presets is not None
         else convert_springbone.DEFAULT_PRESETS_PATH
     )
+    overrides_path = Path(args.overrides) if args.overrides is not None else None
 
     cats: list[str] | None = None
     if args.categories is not None:
@@ -729,14 +731,19 @@ def _cmd_springbone(args: argparse.Namespace) -> int:
             presets_path=args.presets,
             categories=cats,
             link_existing_collider_groups=False if args.no_link_colliders else None,
+            overrides=args.overrides,
         )
+
+    extra_protected: list[tuple[str, Path]] = [("presets file", presets_path)]
+    if overrides_path is not None:
+        extra_protected.append(("overrides file", overrides_path))
 
     report = _run_single_file_stage(
         input_path=in_path,
         output_path=out_path,
         report_path=rep_path,
         text_report_path=txt_path,
-        extra_protected_inputs=[("presets file", presets_path)],
+        extra_protected_inputs=extra_protected,
         indent=args.indent,
         transform=_transform,
         text_formatter=convert_springbone.format_springbone_report_text,
@@ -1423,6 +1430,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional comma-separated whitelist of preset categories (e.g. hair,skirt).",
     )
     p_sb.add_argument(
+        "--overrides",
+        default=None,
+        help="Optional user overrides JSON file path (schema_version 1).",
+    )
+    p_sb.add_argument(
         "--no-link-colliders",
         action="store_true",
         help="Do not link existing VRMC_springBone colliderGroups on generated springs.",
@@ -1546,6 +1558,7 @@ _HANDLED_ERRORS = (
     convert_mtoon.MToonValidationError,
     convert_annotate.AnnotateError,
     convert_springbone.SpringBoneError,
+    himorogi_overrides.OverrideError,
     convert_skirt_collider.SkirtColliderError,
     convert_version.VersionConversionError,
     OSError,

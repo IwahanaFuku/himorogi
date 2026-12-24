@@ -65,6 +65,7 @@ import convert_springbone
 import convert_twist
 import convert_version
 import glb_io
+import himorogi_overrides
 import vrm_lint
 import vrm_output_verify
 
@@ -1084,6 +1085,7 @@ def _invoke_stage(
     *,
     presets_base_dir: Path | None,
     last_expressions_report: Mapping[str, Any] | None,
+    overrides: Mapping[str, Any] | str | Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], tuple[str, str] | None]:
     """Call the existing module's public API for a single stage.
 
@@ -1245,6 +1247,7 @@ def _invoke_stage(
             presets_path=sb_path,
             categories=options.get("categories"),
             link_existing_collider_groups=options.get("link_existing_collider_groups"),
+            overrides=overrides,
         )
         return out_gltf, report, None
 
@@ -1277,6 +1280,38 @@ def _invoke_stage(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_springbone_presets_path(
+    validated_preset: Mapping[str, Any],
+    *,
+    presets_base_dir: Path | None,
+) -> Path | None:
+    """Return the resolved springbone presets path configured in a preset, if any."""
+    for entry in validated_preset.get("stages", []):
+        if entry.get("stage") == "springbone":
+            opts = entry.get("options", {})
+            return _resolve_option_path(
+                opts.get("presets_path"), presets_base_dir=presets_base_dir
+            )
+    return None
+
+
+def _validate_overrides_for_preset(
+    overrides: Mapping[str, Any] | str | Path,
+    validated_preset: Mapping[str, Any],
+    *,
+    presets_base_dir: Path | None,
+) -> None:
+    """Pre-validate user overrides via himorogi_overrides before executing any stage."""
+    raw_overrides, _ = himorogi_overrides.resolve_overrides_input(overrides)
+    sb_presets_path = _resolve_springbone_presets_path(
+        validated_preset, presets_base_dir=presets_base_dir
+    )
+    himorogi_overrides.validate_overrides(
+        raw_overrides,
+        springbone_presets_path=sb_presets_path,
+    )
+
+
 def _execute_pipeline(
     gltf: Mapping[str, Any],
     validated_preset: Mapping[str, Any],
@@ -1285,6 +1320,7 @@ def _execute_pipeline(
     presets_base_dir: Path | None,
     include_stage_reports: bool = False,
     collect_intermediates: bool = False,
+    overrides: Mapping[str, Any] | str | Path | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any], list[dict[str, Any]]]:
     """Execute a pre-validated preset over a deep-copied glTF dict."""
     if not isinstance(gltf, Mapping):
@@ -1299,6 +1335,7 @@ def _execute_pipeline(
     stage_records: list[dict[str, Any]] = []
     intermediates: list[dict[str, Any]] = []
     last_expressions_report: dict[str, Any] | None = None
+    overrides_applied_record: dict[str, Any] | None = None
 
     failed_info: dict[str, Any] | None = None
 
@@ -1337,6 +1374,7 @@ def _execute_pipeline(
                 stage_opts,
                 presets_base_dir=presets_base_dir,
                 last_expressions_report=last_expressions_report,
+                overrides=overrides,
             )
         except Exception as exc:
             err_type = type(exc).__name__
@@ -1422,6 +1460,10 @@ def _execute_pipeline(
             "headline": headline,
             "error": None,
         }
+        if "overrides_applied" in stage_report:
+            stage_ovr = copy.deepcopy(stage_report["overrides_applied"])
+            rec["overrides_applied"] = stage_ovr
+            overrides_applied_record = copy.deepcopy(stage_ovr)
         if include_stage_reports:
             rec["stage_report"] = copy.deepcopy(stage_report)
         stage_records.append(rec)
@@ -1470,6 +1512,8 @@ def _execute_pipeline(
         },
         "stages": stage_records,
     }
+    if overrides_applied_record is not None:
+        pipeline_report["overrides_applied"] = overrides_applied_record
 
     return final_gltf, pipeline_report, intermediates
 
@@ -1481,11 +1525,14 @@ def run_pipeline(
     presets: Mapping[str, Any] | None = None,
     presets_path: str | Path | None = None,
     include_stage_reports: bool = False,
+    overrides: Mapping[str, Any] | str | Path | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Run a preset pipeline over an in-memory glTF JSON dict without mutating it.
 
-    Preset validation (stage names, options, and stage order) happens strictly
-    BEFORE any stage executes; invalid presets raise ``PresetValidationError``.
+    Preset validation (stage names, options, and stage order) and overrides
+    validation happen strictly BEFORE any stage executes; invalid presets raise
+    ``PresetValidationError`` and invalid overrides raise
+    ``himorogi_overrides.OverrideError``.
 
     Returns ``(final_gltf, pipeline_report)`` where ``final_gltf`` is a new
     glTF dict on full success, or ``None`` if any stage failed.
@@ -1495,6 +1542,12 @@ def run_pipeline(
         presets=presets,
         presets_path=presets_path,
     )
+    if overrides is not None:
+        _validate_overrides_for_preset(
+            overrides,
+            validated_preset,
+            presets_base_dir=presets_base_dir,
+        )
     final_gltf, report, _ = _execute_pipeline(
         gltf,
         validated_preset,
@@ -1502,6 +1555,7 @@ def run_pipeline(
         presets_base_dir=presets_base_dir,
         include_stage_reports=include_stage_reports,
         collect_intermediates=False,
+        overrides=overrides,
     )
     return final_gltf, report
 
@@ -1542,6 +1596,16 @@ def format_pipeline_report_text(report: Mapping[str, Any]) -> str:
             f"Failed Stage  : step {failed.get('step')} '{failed.get('stage')}' "
             f"({failed.get('error_type')}): {failed.get('reason')}"
         )
+    ovr = report.get("overrides_applied")
+    if isinstance(ovr, Mapping):
+        ovr_s = ovr.get("summary", {})
+        lines.append(
+            f"Overrides     : source={ovr.get('source', '<unknown>')} "
+            f"(chain_applied={ovr_s.get('chain_overrides_applied', 0)}, "
+            f"chain_excluded={ovr_s.get('chain_overrides_excluded', 0)}, "
+            f"presets={ovr_s.get('preset_overrides_count', 0)}, "
+            f"clamped={ovr_s.get('clamped_count', 0)})"
+        )
 
     lines.append("")
     lines.append("Stage Details:")
@@ -1569,11 +1633,14 @@ def _validate_file_paths(
     validated_preset: Mapping[str, Any],
     presets_file_path: Path | None,
     presets_base_dir: Path | None,
+    overrides_path: Path | None = None,
 ) -> None:
     """Validate all output/intermediate paths before executing any stage."""
     protected_inputs: list[tuple[str, Path]] = [("input file", input_path)]
     if presets_file_path is not None:
         protected_inputs.append(("presets file", presets_file_path))
+    if overrides_path is not None:
+        protected_inputs.append(("overrides file", overrides_path))
     protected_inputs.extend(
         _collect_stage_referenced_files(
             validated_preset, presets_base_dir=presets_base_dir
@@ -1642,6 +1709,7 @@ def run_pipeline_file(
     text_report_path: str | Path | None = None,
     intermediate_dir: str | Path | None = None,
     include_stage_reports: bool = False,
+    overrides: Mapping[str, Any] | str | Path | None = None,
     indent: int = 2,
 ) -> dict[str, Any]:
     """Run a preset pipeline on a glTF JSON file with full non-destructive guarantees.
@@ -1682,7 +1750,9 @@ def run_pipeline_file(
             Path(presets_path) if presets_path is not None else DEFAULT_PRESETS_PATH
         )
 
-    # 2. Validate all paths before reading/executing.
+    ovr_p = Path(overrides) if isinstance(overrides, (str, Path)) else None
+
+    # 2. Validate all paths and overrides before reading/executing.
     _validate_file_paths(
         input_path=in_p,
         output_path=out_p,
@@ -1692,7 +1762,14 @@ def run_pipeline_file(
         validated_preset=validated_preset,
         presets_file_path=presets_file_path,
         presets_base_dir=presets_base_dir,
+        overrides_path=ovr_p,
     )
+    if overrides is not None:
+        _validate_overrides_for_preset(
+            overrides,
+            validated_preset,
+            presets_base_dir=presets_base_dir,
+        )
 
     # 3. Load input (read-only): GLB (.vrm / .glb) via glb_io or glTF JSON (.gltf / .json).
     is_glb_input = glb_io.is_glb_path(in_p)
@@ -1725,6 +1802,7 @@ def run_pipeline_file(
         presets_base_dir=presets_base_dir,
         include_stage_reports=include_stage_reports,
         collect_intermediates=int_dir is not None,
+        overrides=overrides,
     )
 
     output_written = final_gltf is not None and out_p is not None
@@ -1845,6 +1923,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"External pipeline presets JSON path (default: {DEFAULT_PRESETS_PATH}).",
     )
     parser.add_argument(
+        "--overrides",
+        default=None,
+        help="Optional user overrides JSON file path (schema_version 1).",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         default=None,
@@ -1923,9 +2006,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_OK
 
         if args.validate_only:
-            validated, src, _ = resolve_preset(
+            validated, src, base_dir = resolve_preset(
                 args.preset, presets_path=args.presets
             )
+            if args.overrides is not None:
+                _validate_overrides_for_preset(
+                    args.overrides, validated, presets_base_dir=base_dir
+                )
             chain = " -> ".join(st["stage"] for st in validated["stages"])
             print(f"Preset '{validated['name']}' is valid ({src}): {chain}")
             return EXIT_OK
@@ -1944,9 +2031,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             text_report_path=args.text_report,
             intermediate_dir=args.intermediate_dir,
             include_stage_reports=args.include_stage_reports,
+            overrides=args.overrides,
             indent=args.indent,
         )
-    except (PipelineError, OSError) as exc:
+    except (PipelineError, himorogi_overrides.OverrideError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_VALIDATION_ERROR
 
