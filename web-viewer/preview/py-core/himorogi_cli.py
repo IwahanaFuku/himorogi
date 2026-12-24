@@ -19,6 +19,7 @@ Subcommands
 - ``springbone``      : Auto-generate VRMC_springBone springs (``convert_springbone``; JSON & GLB/VRM)
 - ``skirt-collider``  : Leg-interference-aware skirt collider generation (``convert_skirt_collider``; JSON & GLB/VRM)
 - ``version``         : Bidirectional VRM 0.x <-> VRM 1.0 conversion (``convert_version``; JSON & GLB/VRM)
+- ``pmx``             : Experimental PMX -> VRM 1.0 conversion with a mandatory terms check (``convert_pmx``)
 
 Exit Code Convention
 --------------------
@@ -79,6 +80,7 @@ SUBCOMMANDS: tuple[str, ...] = (
     "springbone",
     "skirt-collider",
     "version",
+    "pmx",
 )
 
 
@@ -862,6 +864,33 @@ def _cmd_version(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_pmx(args: argparse.Namespace) -> int:
+    import convert_pmx  # loaded here: the published web page ships without it
+
+    in_path, out_path = Path(args.input), Path(args.output)
+    rep_path = Path(args.report) if args.report is not None else None
+    if not glb_io.is_glb_path(out_path):
+        raise HimorogiCLIError("the output of 'pmx' must be a .vrm or .glb file.")
+    targets = [("output", out_path)] + ([("report", rep_path)] if rep_path else [])
+    bundled = [Path(p) for p in args.bundled or ()]
+    _validate_output_paths(
+        targets, [("input file", in_path)] + [("bundled file", p) for p in bundled]
+    )
+    try:
+        gltf, bin_chunk, report = convert_pmx.convert_pmx(
+            in_path, bundled_files=bundled, author=args.author
+        )
+    except (convert_pmx.PmxConversionError, convert_pmx.PmxParseError) as exc:
+        raise HimorogiCLIError(str(exc)) from exc
+    payload = glb_io.build_glb(gltf, bin_chunk)
+    report_text = _serialize_json(report, indent=_validate_indent(args.indent), label="report")
+    _write_binary_files([(out_path, payload)])
+    if rep_path:
+        _write_text_files([(rep_path, report_text)])
+    print(convert_pmx.format_summary(report) + f"Output: {out_path}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build and return the top-level Himorogi integrated CLI parser."""
     parser = argparse.ArgumentParser(
@@ -1557,6 +1586,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON indentation spaces (default: 2).",
     )
     p_ver.set_defaults(handler=_cmd_version)
+
+    # 13. pmx (convert_pmx.py)
+    p_pmx = subparsers.add_parser(
+        "pmx",
+        help="Experimental: convert a PMX (MikuMikuDance) model to VRM 1.0 (convert_pmx).",
+        description=(
+            "Experimental PMX 2.0/2.1 to VRM 1.0 conversion. The model must come with readable "
+            "terms of use, and the check cannot be skipped. Usage permissions in the output are "
+            "set to the strictest values."
+        ),
+    )
+    p_pmx.add_argument("input", help="Input .pmx file; textures and terms are read from its folder.")
+    p_pmx.add_argument("-o", "--output", required=True, help="Required output path (.vrm or .glb).")
+    p_pmx.add_argument("-r", "--report", default=None, help="Optional output path for the report JSON.")
+    p_pmx.add_argument(
+        "--bundled",
+        nargs="+",
+        default=None,
+        help="More files that came with the model, such as a readme in the parent folder.",
+    )
+    p_pmx.add_argument("--author", default=None, help="Model author to write into the VRM meta.")
+    p_pmx.add_argument(
+        "--indent", type=int, default=2, help="JSON indentation spaces (default: 2)."
+    )
+    p_pmx.set_defaults(handler=_cmd_pmx)
 
     return parser
 

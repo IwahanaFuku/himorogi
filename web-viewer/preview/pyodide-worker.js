@@ -22,6 +22,7 @@ const PY_CORE_MODULES = [
   'convert_mtoon.py',
   'convert_mtoon_v0.py',
   'convert_orientation.py',
+  'convert_pmx.py',
   'convert_rules.py',
   'convert_skirt_collider.py',
   'convert_springbone.py',
@@ -31,6 +32,10 @@ const PY_CORE_MODULES = [
   'himorogi_cli.py',
   'himorogi_overrides.py',
   'himorogi_pipeline.py',
+  'image_png.py',
+  'pmx_materials.py',
+  'pmx_springs.py',
+  'pmx_reader.py',
   'vrm_lint.py',
   'vrm_output_verify.py',
   'pmx_terms_gate.py',
@@ -47,6 +52,9 @@ const PY_CORE_RULES = [
   'liltoon_to_mtoon.json',
   'lint_thresholds.json',
   'pipeline_presets.json',
+  'pmx_materials.json',
+  'pmx_physics.json',
+  'pmx_names.json',
   'poiyomi_to_mtoon.json',
   'skirt_collider_thresholds.json',
   'springbone_presets.json',
@@ -178,6 +186,67 @@ function copyFsFileBytes(FS, fsPath) {
   copy.set(raw);
   return copy;
 }
+// ============================================================================
+// PMX -> VRM 1.0 (experimental). convert_pmx runs the terms gate itself.
+// ============================================================================
+async function convertPmx(pmxPath, pmxBytes, files, resourceBaseUrl) {
+  const { pyodide, bootStats: initStats } = await ensurePyodideReady();
+  const root = '/work/pmx_convert';
+  const clear = () => pyodide.runPythonAsync(`
+import shutil
+shutil.rmtree("${root}", ignore_errors=True)
+`);
+  const write = (path, bytes) => {
+    const fsPath = `${root}/${sanitizeWorkRelPath(path)}`;
+    pyodide.FS.mkdirTree(fsPath.slice(0, fsPath.lastIndexOf('/')));
+    pyodide.FS.writeFile(fsPath, bytes);
+    return fsPath;
+  };
+  await clear();
+  try {
+    const pmxFsPath = write(pmxPath, pmxBytes);
+    const pmxDir = pmxPath.replace(/\\/g, '/').replace(/[^/]*$/, '');
+    const bundled = files.map((f) => write(f.path || f.name, f.bytes));
+    pyodide.globals.set('_HIMOROGI_PMX_PATH', pmxFsPath);
+    pyodide.globals.set('_HIMOROGI_BUNDLED_JSON', JSON.stringify(bundled));
+    if (resourceBaseUrl) {
+      // The sample model lives on a CDN: fetch the textures it names.
+      const names = JSON.parse(await pyodide.runPythonAsync(`
+import json, pathlib, pmx_reader
+json.dumps(pmx_reader.read_pmx(pathlib.Path(_HIMOROGI_PMX_PATH).read_bytes()).textures)
+`));
+      await Promise.all(names.map(async (name) => {
+        const rel = sanitizeWorkRelPath(name);
+        const resp = await fetch(resourceBaseUrl + rel.split('/').map(encodeURIComponent).join('/'));
+        if (resp.ok) write(pmxDir + rel, new Uint8Array(await resp.arrayBuffer()));
+      }));
+    }
+    const reportJson = await pyodide.runPythonAsync(`
+import json
+import convert_pmx, glb_io, pmx_terms_gate
+try:
+    _gltf, _bin, _report = convert_pmx.convert_pmx(
+        _HIMOROGI_PMX_PATH, bundled_files=json.loads(_HIMOROGI_BUNDLED_JSON)
+    )
+    glb_io.write_glb_file("${root}/out.vrm", _gltf, _bin)
+    _result = {"report": _report}
+except (convert_pmx.PmxConversionError, pmx_terms_gate.PmxParseError) as exc:
+    _result = {"error": str(exc)}
+_gltf = _bin = _report = None
+json.dumps(_result, ensure_ascii=False)
+`);
+    const result = JSON.parse(String(reportJson));
+    if (result.error) throw new Error(result.error);
+    return {
+      outputBytes: copyFsFileBytes(pyodide.FS, `${root}/out.vrm`),
+      reportJson: JSON.stringify(result.report),
+      bootStats: initStats,
+    };
+  } finally {
+    await clear();
+  }
+}
+
 // ============================================================================
 // PMX Terms Gate + Dictionary Linking (verdict is NEVER modified by dict link)
 // ============================================================================
@@ -1815,6 +1884,17 @@ self.addEventListener('message', async (event) => {
         id,
         ...res,
       });
+      return;
+    }
+
+    if (type === 'convert-pmx') {
+      const res = await convertPmx(
+        msg.pmxPath || 'model.pmx',
+        msg.pmxBytes,
+        msg.files || [],
+        msg.resourceBaseUrl || null
+      );
+      self.postMessage({ type: 'convert-pmx-done', id, ...res }, [res.outputBytes.buffer]);
       return;
     }
 

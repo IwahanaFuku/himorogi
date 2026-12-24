@@ -241,7 +241,14 @@ def parse_pmx_metadata(pmx_path: Path | str) -> PmxMetadata:
             data = fh.read()
     except OSError as exc:
         raise PmxParseError(f"Unable to read PMX file '{path}': {exc}") from exc
+    return parse_pmx_header(data)[0]
 
+
+def parse_pmx_header(data: bytes) -> tuple[PmxMetadata, bytes, int]:
+    """Parse the header of PMX bytes; also used by ``pmx_reader``.
+
+    Returns (metadata, raw globals, offset of the vertex section).
+    """
     if len(data) < 9:
         raise PmxParseError(
             f"PMX file too short ({len(data)} bytes); minimum header size is 9 bytes"
@@ -284,7 +291,7 @@ def parse_pmx_metadata(pmx_path: Path | str) -> PmxMetadata:
     comment_jp, offset = _read_pmx_text_buf(data, offset, encoding_name, "comment_jp")
     comment_en, offset = _read_pmx_text_buf(data, offset, encoding_name, "comment_en")
 
-    return PmxMetadata(
+    metadata = PmxMetadata(
         version=round(version, 1),
         encoding=encoding_name,
         model_name_jp=model_name_jp,
@@ -292,6 +299,8 @@ def parse_pmx_metadata(pmx_path: Path | str) -> PmxMetadata:
         comment_jp=comment_jp,
         comment_en=comment_en,
     )
+    return metadata, data[9 : 9 + globals_count], offset
+
 
 def _extract_optional_str(mapping: Mapping[str, Any], keys: Sequence[str]) -> str:
     for key in keys:

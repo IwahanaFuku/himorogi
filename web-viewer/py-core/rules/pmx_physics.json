@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "description": "How PMX rigid bodies and joints become VRMC_springBone values. See pmx_springs.py. limit_hold, joint_loss, plate_side, sheet_stiffness and lone_chain were chosen by playing the same motions with a physics engine and comparing sag at rest and size of swing, and for the last two the stretch of the cloth and the bend of the chain (one model and one synthetic skirt).",
+  "mmd_gravity": 98.0,
+  "frame_rate": 60,
+  "table": [
+    {"spring_bone": "gravityPower", "from": "MMD gravity", "rule": "mmd_gravity x 0.08 m / frame_rate; the reference algorithm adds gravityPower x dt to the position every frame, which is an acceleration of gravityPower / dt"},
+    {"spring_bone": "dragForce", "from": "linear and angular damping of the body", "rule": "1 - (1 - mean damping) ^ (1 / frame_rate) + joint_loss, kept inside drag_range; MMD damping is the share of speed lost per second, dragForce the share lost per frame"},
+    {"spring_bone": "stiffness", "from": "joint angle limits, joint springs, mass", "rule": "limit_hold x gravityPower / tan(mean half range of the two axes across the bone), because a spring bone has no angle limit to stop it, plus the angular spring: constant / (mass x length) as an acceleration of the tip; kept inside stiffness_range"},
+    {"spring_bone": "stiffness of a sheet", "from": "chains joined sideways", "rule": "each row (same place in its chain) gets the mean stiffness and dragForce, then sheet_stiffness times the stiffness; VRM has no sideways joints, so a sheet is kept whole by swinging less"},
+    {"spring_bone": "stiffness of a lone chain", "from": "chains longer than longest_free joints that nothing joins sideways", "rule": "from the third joint on, 1 + added_per_joint x joints passed since the second, at most most times; keeps the end from curling into a loop"},
+    {"spring_bone": "hitRadius", "from": "shape of the body", "rule": "sphere and capsule: radius; box: half size number plate_side (0 smallest, 1 middle); made smaller where the tip already touches a collider in the pose of the file"},
+    {"spring_bone": "colliders", "from": "bodies that follow a bone, collision groups and masks", "rule": "sphere and capsule as they are; a box becomes up to max_capsules_per_box capsules along its longest side"}
+  ],
+  "half_range_degrees": [5.0, 75.0],
+  "stiffness_range": [0.02, 4.0],
+  "drag_range": [0.05, 0.9],
+  "plate_side": 1,
+  "limit_hold": 2.0,
+  "joint_loss": 0.2,
+  "max_capsules_per_box": 4,
+  "collider_scales": [1.0, 0.75, 0.5],
+  "welded_degrees": 0.1,
+  "sheet_stiffness": 8.0,
+  "lone_chain": {"longest_free": 3, "added_per_joint": 4.0, "most": 17.0}
+}

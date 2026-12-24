@@ -12,8 +12,8 @@
         "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.min.js",
         "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.min.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/",
-        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.min.js",
-        "@pixiv/three-vrm/nodes": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/nodes/index.module.js",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.7.0/lib/three-vrm.module.min.js",
+        "@pixiv/three-vrm/nodes": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.7.0/lib/nodes/index.module.js",
         "@pixiv/three-vrm-animation": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm-animation@3.6.1/lib/three-vrm-animation.module.min.js",
         "mmd-parser": "https://cdn.jsdelivr.net/npm/mmd-parser@1.1.4/build/mmdparser.module.mjs",
         "@takahirox/three-mmd": "https://cdn.jsdelivr.net/npm/@takahirox/three-mmd@0.1.4/dist/index.js",
@@ -131,7 +131,16 @@
         <div class="panels">
         <div id="panel-pipeline" class="ops-panel active" role="tabpanel">
           <div id="gate-slot-panel"></div>
-          <p class="only-pmx note">PMX は表示と動きの確認だけできます。VRM への変換には対応していません。</p>
+          <div class="only-pmx stack">
+            <p class="note">PMX から VRM 1.0 への変換は試験中です。形、材質（トゥーンと輪郭線）、骨格、表情、揺れものを移します。揺れ方は MMD の物理とは同じになりません。</p>
+            <p class="note">VRM に書く利用条件は、元の規約の内容によらず、いちばん厳しい設定になります。使う前に元の規約を確かめてください。</p>
+            <div class="row">
+              <button id="btn-pmx-convert" type="button" class="primary">VRM に変換する（試験中）</button>
+              <button id="btn-pmx-save" type="button" disabled>VRM を保存</button>
+            </div>
+            <div id="pmx-convert-status" class="status-line" role="status"></div>
+            <pre id="pmx-convert-summary" class="note" style="white-space:pre-wrap" hidden></pre>
+          </div>
           <div class="not-pmx stack">
             <label class="field"><span>変換のしかた</span><select id="select-preset"></select></label>
             <p id="preset-desc" class="note"></p>
@@ -595,7 +604,7 @@
                 <span id="badge-three" class="badge"></span><span id="badge-renderer" class="badge"></span><span id="badge-worker" class="badge"></span><span id="badge-frames" class="badge mono"></span>
               </div>
               <button id="btn-toggle-webgl" type="button"></button>
-              <p class="note">three 0.186.0、three-vrm 3.6.1、three-vrm-animation 3.6.1、mmd-parser 1.1.4、three-mmd 0.1.4、Pyodide 314.0.8</p>
+              <p class="note">three 0.186.0、three-vrm 3.7.0、three-vrm-animation 3.6.1、mmd-parser 1.1.4、three-mmd 0.1.4、Pyodide 314.0.8</p>
             </div>
           </details>
         </div>
