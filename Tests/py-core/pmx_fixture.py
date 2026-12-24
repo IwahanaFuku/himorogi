@@ -228,6 +228,7 @@ def humanoid(legs_under="下半身", d_bones=True, **options):
             ("sleeve", model.box(at(side + "袖補助"), at(side + "手捩1"), 0.4, solid(side + "袖補助"))),
             ("thigh", model.box(at(side + "足"), at(side + "ひざ"), 0.45, blend(side + "足" + leg, side + "ひざ" + leg, 3))),
             ("shin", model.box(at(side + "ひざ"), at(side + "足首"), 0.4, blend(side + "ひざ" + leg, side + "足首" + leg, 4))),
+            ("foot", model.box(at(side + "足首"), at(side + "つま先"), 0.35, blend(side + "足首" + leg, side + ("足先EX" if d_bones else "足首")))),
         ):
             model.parts[side + key] = faces
             limbs += faces
@@ -250,6 +251,7 @@ def humanoid(legs_under="下半身", d_bones=True, **options):
         ("手の形", 1, [(hand, *along_arm(0, 0, 1.0))]),
         ("まとめ", 0, [(0, 0.5), (1, 1.0)]),
         ("赤くなる", 8, [(2, 0, *([1.0] * 28))]),
+        *((name, 1, [(face_start + 10, 0.1 * i, 0.0, 0.0)]) for i, name in enumerate("いうえお", 1)),
     ]
     model.rigid_bodies = 2
     return model
