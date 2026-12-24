@@ -29,7 +29,8 @@ jobs:
       - name: Sync web-viewer/ to docs/
         run: |
           mkdir -p docs
-          rsync -a --delete web-viewer/ docs/
+          # サイズと時刻だけの判定では、同じサイズの修正が漏れるので中身で比べる
+          rsync -a --checksum --delete web-viewer/ docs/
           # .nojekyll は配信に必須（Jekyll を通さない）
           touch docs/.nojekyll
 
