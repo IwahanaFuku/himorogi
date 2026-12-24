@@ -1094,7 +1094,8 @@ def _invoke_stage(
     """Call the existing module's public API for a single stage.
 
     ``glb_bin`` is a one-item list holding the GLB BIN chunk. The ``version``
-    stage turns the model and replaces the item; no other stage touches it.
+    stage (turns the model) and the ``twist`` stage (moves skin weights)
+    replace the item; no other stage touches it.
 
     Returns ``(next_gltf, stage_report, soft_failure)`` where ``soft_failure``
     is ``(error_type, reason)`` if a diagnostic stage tripped a configured fail
@@ -1162,11 +1163,15 @@ def _invoke_stage(
         if "interpolation" in options:
             kwargs["interpolation"] = options["interpolation"]
         try:
-            out_gltf, report = convert_twist.generate_twist_bones(stage_input, **kwargs)
+            out_gltf, out_bin, report = convert_twist.generate_twist_bones_with_bin(
+                stage_input, glb_bin[0] if glb_bin is not None else None, **kwargs
+            )
         except convert_twist.ChainNotFoundError as exc:
             # Twist bones are an optional addition: a model without the target
             # chain goes on unchanged, and the report says why.
             return stage_input, convert_twist.build_not_applied_report(exc), None
+        if glb_bin is not None:
+            glb_bin[0] = out_bin
         return out_gltf, report, None
 
     if stage == "expressions":

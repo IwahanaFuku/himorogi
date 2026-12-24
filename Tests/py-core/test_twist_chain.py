@@ -3,7 +3,9 @@
 Synthetic data only. Run: python -m unittest discover -s Tests/py-core
 """
 
+import base64
 import copy
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -53,9 +55,37 @@ def avatar(skins, bones=BONES, buffers=True):
             }
         },
     }
-    if buffers:  # A GLB buffer: its bytes are not in the JSON.
-        gltf["buffers"] = [{"byteLength": 4}]
+    if buffers:
+        add_vertices(gltf, skins)
     return gltf
+
+
+def add_vertices(gltf, skins):
+    """One mesh per skin: a vertex halfway along each forearm that the skin has."""
+    data = bytearray()
+    gltf["accessors"], gltf["bufferViews"], gltf["meshes"] = [], [], []
+
+    def add(rows, fmt, ctype, kind):
+        raw = b"".join(struct.pack(fmt, *row) for row in rows)
+        gltf["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(raw)})
+        gltf["accessors"].append(
+            {"bufferView": len(gltf["bufferViews"]) - 1, "componentType": ctype, "count": len(rows), "type": kind}
+        )
+        data.extend(raw)
+        return len(gltf["accessors"]) - 1
+
+    for index, joints in enumerate(skins):
+        # Without inverse bind matrices, positions are relative to the joint.
+        found = [(joints.index(n), x) for n, x in ((3, 0.1), (6, -0.1)) if n in joints] or [(0, 0.0)]
+        attributes = {
+            "POSITION": add([(x, 0.02, 0.0) for _, x in found], "<3f", 5126, "VEC3"),
+            "JOINTS_0": add([(j, 0, 0, 0) for j, _ in found], "<4B", 5121, "VEC4"),
+            "WEIGHTS_0": add([(1.0, 0.0, 0.0, 0.0) for _ in found], "<4f", 5126, "VEC4"),
+        }
+        gltf["meshes"].append({"primitives": [{"attributes": attributes}]})
+        gltf["nodes"][len(NAMES) + index]["mesh"] = index
+    uri = "data:application/octet-stream;base64," + base64.b64encode(bytes(data)).decode("ascii")
+    gltf["buffers"] = [{"byteLength": len(data), "uri": uri}]
 
 
 class SkinChoice(unittest.TestCase):

@@ -484,9 +484,12 @@ def _cmd_twist(args: argparse.Namespace) -> int:
     out_path = Path(args.output)
     rep_path = Path(args.report) if args.report is not None else None
 
-    def _transform(gltf: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-        return convert_twist.generate_twist_bones(
+    def _transform(
+        gltf: Any, bin_chunk: bytes | None
+    ) -> tuple[dict[str, Any], bytes | None, dict[str, Any]]:
+        return convert_twist.generate_twist_bones_with_bin(
             gltf,
+            bin_chunk,
             chains=args.chains,
             twist_count=args.twist_count,
             skin_index=args.skin_index,
@@ -501,7 +504,7 @@ def _cmd_twist(args: argparse.Namespace) -> int:
         text_report_path=None,
         extra_protected_inputs=[],
         indent=args.indent,
-        transform=_transform,
+        transform_with_bin=_transform,
     )
     s = report["summary"]
     print(
@@ -512,6 +515,8 @@ def _cmd_twist(args: argparse.Namespace) -> int:
         f"{s['constraints_emitted']} constraint(s). "
         f"Output: {out_path}"
     )
+    if "not_applied" in report:
+        print(f"Left unchanged: {report['not_applied']['detail']}")
     return EXIT_OK
 
 
@@ -1081,7 +1086,7 @@ def build_parser() -> argparse.ArgumentParser:
         "input",
         help=(
             "Input glTF JSON (.gltf/.json) or GLB/VRM (.vrm/.glb) file path "
-            "(GLB input adds twist bone nodes and roll constraints in JSON without modifying binary buffers)."
+            "(vertex weights are moved to the new bones; compressed meshes are left unchanged)."
         ),
     )
     p_twist.add_argument(
@@ -1119,7 +1124,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--skin-index",
         type=int,
         default=None,
-        help="Index of the glTF skin to convert (default: 0).",
+        help="Index of the glTF skin to convert (default: every skin that has the chain).",
     )
     p_twist.add_argument(
         "--interpolation",
