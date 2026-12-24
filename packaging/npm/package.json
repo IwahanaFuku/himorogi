@@ -1,0 +1,19 @@
+{
+  "name": "himorogi",
+  "version": "0.1.0",
+  "description": "Himorogi — a CLI tool for VRM conversion workflows. Bundles the standalone binary of the Python package of the same name.",
+  "license": "MIT",
+  "author": "iwahana",
+  "homepage": "https://github.com/IwahanaFuku/himorogi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IwahanaFuku/himorogi.git",
+    "directory": "packaging/npm"
+  },
+  "keywords": ["vrm", "gltf", "mtoon", "springbone", "avatar", "converter"],
+  "bin": { "himorogi": "cli.js" },
+  "files": ["cli.js", "vendor"],
+  "engines": { "node": ">=18" },
+  "scripts": { "prepack": "node check-pack.js" },
+  "publishConfig": { "access": "public" }
+}
