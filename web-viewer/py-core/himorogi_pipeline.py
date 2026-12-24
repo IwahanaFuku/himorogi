@@ -1020,6 +1020,8 @@ def _format_stage_headline(stage: str, summary: Mapping[str, Any]) -> str:
             f"out_of_scope={summary.get('out_of_scope_materials', 0)}"
         )
     if stage == "twist":
+        if summary.get("not_applied"):
+            return f"not applied: {summary['not_applied']}, model left unchanged"
         return (
             f"chains={summary.get('chains_processed', 0)}, "
             f"bones_added={summary.get('bones_added', 0)} "
@@ -1154,7 +1156,12 @@ def _invoke_stage(
             kwargs["emit_constraints"] = options["emit_constraints"]
         if "interpolation" in options:
             kwargs["interpolation"] = options["interpolation"]
-        out_gltf, report = convert_twist.generate_twist_bones(stage_input, **kwargs)
+        try:
+            out_gltf, report = convert_twist.generate_twist_bones(stage_input, **kwargs)
+        except convert_twist.ChainNotFoundError as exc:
+            # Twist bones are an optional addition: a model without the target
+            # chain goes on unchanged, and the report says why.
+            return stage_input, convert_twist.build_not_applied_report(exc), None
         return out_gltf, report, None
 
     if stage == "expressions":

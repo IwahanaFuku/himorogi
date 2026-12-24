@@ -398,6 +398,13 @@ function stageNotes(stage, report, unhandledCount, convertedVersion) {
             : `${count('out_of_scope')} 個の材質は、MToon にできないので元のままです。`
         );
       break;
+    case 'twist':
+      if (report.not_applied) {
+        notes.push('腕の骨の並びが見つからないので、ねじり用の骨は足していません。');
+      } else if (unhandledCount) {
+        notes.push(`「${stageLabel(stage)}」で、変えなかったものか注意が必要なものが ${unhandledCount} 件あります。`);
+      }
+      break;
     case 'expressions':
     case 'expressions-v0':
       if (count('proposals')) notes.push(`似た名前の変形が ${count('proposals')} 個ありますが、確実ではないので割り当てていません。`);
