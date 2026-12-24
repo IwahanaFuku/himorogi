@@ -54,6 +54,23 @@ function createVrmGltfLoader(manager) {
   return loader;
 }
 
+/**
+ * three-vrm 3.7.0 adds a VRM 1.0 material bind once for every mesh that uses the material, so an
+ * expression changed a shared material two or more times over. Keep one of each.
+ */
+function dropRepeatedMaterialBinds(expressionManager) {
+  for (const expression of expressionManager?.expressions ?? []) {
+    const seen = new Set();
+    for (const bind of [...expression.binds]) {
+      if (!bind.material) continue;
+      const { material, type, targetValue, targetAlpha, scale, offset } = bind;
+      const key = JSON.stringify([material.uuid, type, targetValue, targetAlpha, scale, offset]);
+      if (seen.has(key)) expression.deleteBind(bind);
+      else seen.add(key);
+    }
+  }
+}
+
 export class VrmViewerSession {
   constructor() {
     this.kind = 'vrm';
@@ -174,6 +191,7 @@ export class VrmViewerSession {
 
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
     VRMUtils.combineSkeletons(gltf.scene);
+    dropRepeatedMaterialBinds(vrm.expressionManager);
 
     const metaVersion = String(vrm.meta?.metaVersion ?? 'unknown');
     const rotatedVrm0 = metaVersion === '0';

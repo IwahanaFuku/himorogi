@@ -9,6 +9,7 @@
  */
 
 import * as THREE from 'three';
+import { VRMExpressionMaterialColorBind } from '@pixiv/three-vrm';
 
 const _snapshotStore = new WeakMap();
 
@@ -115,6 +116,36 @@ function normalizeOutlineBaseName(name) {
     .trim();
 }
 
+/** Every place where an expression of this model changes the colour of a material. */
+function collectColorBinds(expressionManager) {
+  const found = [];
+  for (const expression of expressionManager?.expressions || []) {
+    for (const bind of expression.binds) {
+      if (bind instanceof VRMExpressionMaterialColorBind) found.push({ expression, bind });
+    }
+  }
+  return found;
+}
+
+/**
+ * Run an edit on the resting colours of a material. A colour bind keeps the colour it found when it
+ * was made and puts it back on every update, so the binds are made anew from the edited colours.
+ */
+function editRestingMaterial(entry, edit) {
+  for (const { bind } of entry.colorBinds) bind.clearAppliedWeight();
+  edit();
+  for (const c of entry.colorBinds) {
+    const { material, type, targetValue, targetAlpha } = c.bind;
+    c.expression.deleteBind(c.bind);
+    c.bind = new VRMExpressionMaterialColorBind({ material, type, targetValue, targetAlpha });
+    c.expression.addBind(c.bind);
+  }
+  entry.current = readMToonParams(entry.material);
+  entry.modified = isEntryModified(entry.original, entry.current);
+  if (entry.colorBinds.length > 0) entry.expressionManager.update();
+  return entry.current;
+}
+
 export function inspectSessionMaterials(session) {
   const root = session?.vrm?.scene || session?.mesh || session?.rootGroup || null;
   if (!root) {
@@ -124,6 +155,11 @@ export function inspectSessionMaterials(session) {
       mtoonEntries: [],
     };
   }
+
+  // Read the resting colours, not the ones an active expression shows.
+  const expressionManager = session?.vrm?.expressionManager || null;
+  const colorBinds = collectColorBinds(expressionManager);
+  for (const { bind } of colorBinds) bind.clearAppliedWeight();
 
   const profile = computeMaterialSystemProfile(root);
   const baseByMaterial = new Map();
@@ -194,8 +230,13 @@ export function inspectSessionMaterials(session) {
       e.current = readMToonParams(e.material);
       e.modified = isEntryModified(e.original, e.current);
       e.hasOutlinePass = e.linkedOutlines.length > 0 || e.current.outlineWidthMode !== 'none';
+      e.expressionManager = expressionManager;
+      e.colorBinds = colorBinds.filter(
+        ({ bind }) => bind.material === e.material || e.linkedOutlines.includes(bind.material)
+      );
     }
   }
+  if (colorBinds.length > 0) expressionManager.update();
 
   return {
     profile,
@@ -301,34 +342,34 @@ function applySingleMToonMaterial(mat, patch, isOutlinePass = false) {
 export function applyMToonPatchToEntry(entry, patch) {
   if (!entry || !entry.editable || !entry.material) return null;
   ensureOriginalSnapshot(entry.material);
-  applySingleMToonMaterial(entry.material, patch, false);
-  for (const outMat of entry.linkedOutlines || []) {
-    ensureOriginalSnapshot(outMat);
-    applySingleMToonMaterial(outMat, patch, true);
-  }
-  entry.current = readMToonParams(entry.material);
-  entry.modified = isEntryModified(entry.original, entry.current);
-  return entry.current;
+  return editRestingMaterial(entry, () => {
+    applySingleMToonMaterial(entry.material, patch, false);
+    for (const outMat of entry.linkedOutlines || []) {
+      ensureOriginalSnapshot(outMat);
+      applySingleMToonMaterial(outMat, patch, true);
+    }
+  });
 }
 
 export function resetMToonEntry(entry) {
   if (!entry || !entry.editable || !entry.material) return null;
   const snap = _snapshotStore.get(entry.material);
   if (!snap) return null;
-  applySingleMToonMaterial(entry.material, snap.params, false);
-  if (entry.material.side !== snap.origSide) {
-    entry.material.side = snap.origSide;
-    entry.material.needsUpdate = true;
-  }
-  for (const outMat of entry.linkedOutlines || []) {
-    const outSnap = _snapshotStore.get(outMat);
-    if (outSnap) {
-      applySingleMToonMaterial(outMat, outSnap.params, true);
+  const current = editRestingMaterial(entry, () => {
+    applySingleMToonMaterial(entry.material, snap.params, false);
+    if (entry.material.side !== snap.origSide) {
+      entry.material.side = snap.origSide;
+      entry.material.needsUpdate = true;
     }
-  }
-  entry.current = readMToonParams(entry.material);
+    for (const outMat of entry.linkedOutlines || []) {
+      const outSnap = _snapshotStore.get(outMat);
+      if (outSnap) {
+        applySingleMToonMaterial(outMat, outSnap.params, true);
+      }
+    }
+  });
   entry.modified = false;
-  return entry.current;
+  return current;
 }
 
 export function resetAllMToonEntries(entries) {
