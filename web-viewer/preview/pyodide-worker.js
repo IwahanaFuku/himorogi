@@ -20,6 +20,7 @@ const PY_CORE_MODULES = [
   'convert_expressions_v0.py',
   'convert_expression_fill.py',
   'convert_mtoon.py',
+  'convert_mtoon_v0.py',
   'convert_orientation.py',
   'convert_rules.py',
   'convert_skirt_collider.py',

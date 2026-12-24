@@ -377,7 +377,7 @@ const EXPRESSION_NAMES = {
  * What the user should know about one stage, in a sentence or two.
  * The stage's own section below still lists every single item.
  */
-function stageNotes(stage, report, unhandledCount, convertedVersion) {
+function stageNotes(stage, report, unhandledCount) {
   if (!report) return [];
   const count = (key) => (Array.isArray(report[key]) ? report[key].length : 0);
   const notes = [];
@@ -392,11 +392,7 @@ function stageNotes(stage, report, unhandledCount, convertedVersion) {
       if (count('kept_unconvertible')) notes.push(`変換できない情報 ${count('kept_unconvertible')} 件は、ファイルの中に控えとして残しました。`);
       break;
     case 'mtoon':
-      if (count('out_of_scope')) notes.push(
-          convertedVersion
-            ? `${count('out_of_scope')} 個の材質は、影の付かない見た目になりました。元の MToon の設定（影の色、輪郭線など）は引き継がれていません。`
-            : `${count('out_of_scope')} 個の材質は、MToon にできないので元のままです。`
-        );
+      if (count('out_of_scope')) notes.push(`${count('out_of_scope')} 個の材質は、MToon にできないので元のままです。`);
       break;
     case 'twist':
       if (report.not_applied) {
@@ -467,14 +463,11 @@ export function renderConversionReport(containerEl, payload) {
   }
 
   const toCheck = [];
-  const convertedVersion = stages.some(
-    (st) => st.stage === 'version' && isSuccess(st.status)
-  );
   const stagesHtml = stages.map((st) => {
     const status = String(st.status || 'unknown').toLowerCase();
     const report = st.stage_report || st.report;
     const { generated, unhandled } = extractStageItems(st.stage, report);
-    toCheck.push(...stageNotes(st.stage, report, unhandled.length, convertedVersion));
+    toCheck.push(...stageNotes(st.stage, report, unhandled.length));
     const statusText = isSuccess(status) ? '' : status === 'failed' ? '失敗' : '未実行';
     return (
       `<details class="stage-result"><summary>${escapeHtml(stageLabel(st.stage))}` +

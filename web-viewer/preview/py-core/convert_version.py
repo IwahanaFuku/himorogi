@@ -18,6 +18,8 @@ VRM 1.0 (``extensions.VRMC_vrm``, ``extensions.VRMC_springBone``), covering:
 - the facing direction of the model itself (-Z <-> +Z), via
   ``convert_orientation.py``; pass the GLB BIN chunk to
   ``convert_version_with_bin`` so that vertices can be turned
+- MToon settings (``VRM.materialProperties`` -> ``VRMC_materials_mtoon``), via
+  ``convert_mtoon_v0.py``
 
 Design guarantees:
 - Pure Python standard library only, no network access.
@@ -38,7 +40,7 @@ Design guarantees:
 - Invalid glTF or mapping inputs fail loudly with ``VersionConversionError``
   subclasses and create no output files in file/CLI mode.
 - Out of scope: GLB container parsing (``glb_io.py``), Unity/UniVRM runtime
-  loading checks, and material shader conversion (owned by the MToon stage).
+  loading checks, and shaders other than VRM/MToon.
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import convert_mtoon_v0
 import convert_orientation
 
 REPORT_SCHEMA_VERSION = 1
@@ -3434,6 +3437,44 @@ def _attach_preserved_extras(result: dict[str, Any], ctx: _ConversionContext) ->
     }
 
 
+def _convert_materials_v0_to_v1(
+    entries: Any, result: dict[str, Any], ctx: _ConversionContext
+) -> list[str]:
+    """Move VRM/MToon settings to the materials; return the extensions used.
+
+    Entries that were not moved keep the record they always had: the whole list
+    when nothing was moved, otherwise one record per entry.
+    """
+    root = ctx.mapping["extensions"]["vrm0"]["root"]
+    info = ctx.mapping["extensions"]["vrm0"]["out_of_scope_sections"].get("materialProperties", {})
+    reason = str(info.get("reason", "out_of_scope"))
+    detail = str(info.get("detail", "Section 'materialProperties' is out of scope."))
+    section_path = f"{root}.materialProperties"
+
+    outcome = convert_mtoon_v0.migrate_mtoon_materials(result, entries)
+    if not outcome.migrated:
+        ctx.add_kept_unconvertible("root", section_path, entries, reason, detail)
+        return []
+
+    ctx.mark_section("materials")
+    for item in outcome.migrated:
+        path = f"{section_path}[{item.index}]"
+        target = f"materials[{item.index}].extensions.VRMC_materials_mtoon"
+        note = f"Moved the MToon settings of '{entries[item.index].get('name', '')}'."
+        if item.shade_texture_filled:
+            note += " The shade texture was empty, so the main texture is used for it."
+        ctx.add_converted("materials", path, target, "mtoon0_to_mtoon1", note)
+        for sub, why, text, original, new in item.losses:
+            ctx.add_information_loss("materials", f"{path}.{sub}", target, why, text, original, new)
+        for sub, why, text, original in item.unknown:
+            ctx.add_kept_unconvertible("materials", f"{path}.{sub}", original, why, text)
+    moved = {item.index for item in outcome.migrated}
+    for index, entry in enumerate(entries):
+        if index not in moved:
+            ctx.add_kept_unconvertible("root", f"{section_path}[{index}]", entry, reason, detail)
+    return outcome.extensions_used
+
+
 def _run_v0_to_v1(result: dict[str, Any], ctx: _ConversionContext) -> None:
     v0_ext_cfg = ctx.mapping["extensions"]["vrm0"]
     v1_ext_cfg = ctx.mapping["extensions"]["vrm1"]
@@ -3531,7 +3572,12 @@ def _run_v0_to_v1(result: dict[str, Any], ctx: _ConversionContext) -> None:
         "firstPerson",
         "blendShapeMaster",
         "secondaryAnimation",
+        "materialProperties",
     }
+    material_exts: list[str] = []
+    if "materialProperties" in v0_data:
+        material_exts = _convert_materials_v0_to_v1(v0_data["materialProperties"], result, ctx)
+
     for key, val in v0_data.items():
         if key in handled_top:
             continue
@@ -3568,6 +3614,7 @@ def _run_v0_to_v1(result: dict[str, Any], ctx: _ConversionContext) -> None:
     if v1_sb is not None:
         result["extensions"][v1_sb_name] = v1_sb
         added_exts.append(v1_sb_name)
+    added_exts.extend(material_exts)
 
     _update_extension_lists(result, [v0_root], added_exts)
     _attach_preserved_extras(result, ctx)

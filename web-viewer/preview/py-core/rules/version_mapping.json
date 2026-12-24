@@ -8,7 +8,7 @@
       "out_of_scope_sections": {
         "materialProperties": {
           "reason": "out_of_scope_material_shader_conversion",
-          "detail": "VRM 0.x materialProperties shader conversion is owned by the MToon conversion stage and is out of scope for version conversion."
+          "detail": "Only VRM/MToon settings are moved to VRMC_materials_mtoon. Entries of other shaders, and entries without stored settings, are kept as they were."
         }
       },
       "unconvertible_top_level_fields": {
