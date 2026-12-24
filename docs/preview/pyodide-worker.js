@@ -20,6 +20,8 @@ const PY_CORE_MODULES = [
   'convert_expressions_v0.py',
   'convert_expression_fill.py',
   'convert_mtoon.py',
+  'convert_mtoon_v0.py',
+  'convert_orientation.py',
   'convert_rules.py',
   'convert_skirt_collider.py',
   'convert_springbone.py',
@@ -409,12 +411,12 @@ if _has_sb_ov and _preset_has_sb:
     _himorogi_overrides.validate_overrides(_ov_raw)
     _in_p = Path(_HIMOROGI_IN_PATH)
     _is_glb = _glb_io.is_glb_path(_in_p)
-    _bin_chunk = None
+    _glb_bin = [None]
     _unknown_chunks = []
     if _is_glb:
         _parsed_glb = _glb_io.read_glb_file(_in_p)
         _cur_gltf = _copy.deepcopy(dict(_parsed_glb.gltf))
-        _bin_chunk = _parsed_glb.bin_chunk
+        _glb_bin[0] = _parsed_glb.bin_chunk
         _unknown_chunks = [dict(c) for c in _parsed_glb.unknown_chunks]
     else:
         _cur_gltf = json.loads(_in_p.read_text(encoding="utf-8"))
@@ -450,6 +452,7 @@ if _has_sb_ov and _preset_has_sb:
                     _st_opts,
                     presets_base_dir=_base_dir,
                     last_expressions_report=_last_expr_rep,
+                    glb_bin=_glb_bin,
                 )
             if _out_gltf is not None:
                 _cur_gltf = _out_gltf
@@ -483,7 +486,7 @@ if _has_sb_ov and _preset_has_sb:
     _overall_ok = _failed_info is None
     if _overall_ok and target_out:
         if _is_glb:
-            _glb_io.write_glb_file(target_out, _cur_gltf, _bin_chunk)
+            _glb_io.write_glb_file(target_out, _cur_gltf, _glb_bin[0])
         else:
             Path(target_out).write_text(json.dumps(_cur_gltf, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
 

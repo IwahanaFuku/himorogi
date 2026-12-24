@@ -15,6 +15,11 @@ VRM 1.0 (``extensions.VRMC_vrm``, ``extensions.VRMC_springBone``), covering:
   ``VRMC_vrm.firstPerson`` + ``VRMC_vrm.lookAt``)
 - ``expressions`` (``VRM.blendShapeMaster`` <-> ``VRMC_vrm.expressions``)
 - ``SpringBone`` (``VRM.secondaryAnimation`` <-> ``VRMC_springBone``)
+- the facing direction of the model itself (-Z <-> +Z), via
+  ``convert_orientation.py``; pass the GLB BIN chunk to
+  ``convert_version_with_bin`` so that vertices can be turned
+- MToon settings (``VRM.materialProperties`` -> ``VRMC_materials_mtoon``), via
+  ``convert_mtoon_v0.py``
 
 Design guarantees:
 - Pure Python standard library only, no network access.
@@ -28,14 +33,14 @@ Design guarantees:
   recorded in ``report["information_loss"]`` with a reason and original value.
 - Coordinate-system and unit differences (e.g., 0.x vs 1.0 ``firstPerson``
   mesh-vs-node targeting, offset axis handedness, expression weight scale
-  0..100 vs 0..1, UV V-origin, SpringBone -Z/+Z vector axis flip) are declared
+  0..100 vs 0..1, UV V-origin, SpringBone vector axes) are declared
   explicitly as rules and echoed in ``report["coordinate_and_unit_rules"]``.
 - Non-destructive: never mutates the input glTF dict or mapping dict, and
   never overwrites input or mapping files in file/CLI mode.
 - Invalid glTF or mapping inputs fail loudly with ``VersionConversionError``
   subclasses and create no output files in file/CLI mode.
-- Out of scope: binary VRM/GLB parsing, Unity/UniVRM runtime loading checks,
-  and material shader conversion (owned by the MToon stage).
+- Out of scope: GLB container parsing (``glb_io.py``), Unity/UniVRM runtime
+  loading checks, and shaders other than VRM/MToon.
 """
 
 from __future__ import annotations
@@ -48,6 +53,9 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+import convert_mtoon_v0
+import convert_orientation
 
 REPORT_SCHEMA_VERSION = 1
 MAPPING_SCHEMA_VERSIONS = frozenset({1})
@@ -612,6 +620,22 @@ class _ConversionContext:
         self.preserved_in_extras: dict[str, dict[str, Any]] = {}
         self.rule_counts: dict[str, int] = {}
         self.sections_converted: list[str] = []
+        # Set by convert_version_with_bin before any section is converted.
+        self.orientation: dict[str, Any] = {}
+
+    def vector_axis_scale(self, rule_id: str) -> list[float]:
+        """Axis signs for vectors stored in the VRM extensions.
+
+        The mapping describes a model that is turned to face the target
+        version's direction. If the model could not be turned, the vectors have
+        to stay with it, so the half turn is taken out again.
+        """
+        rules = self.mapping["coordinate_and_unit_rules"]
+        key = "v0_to_v1_axis_scale" if self.source_version == "0.x" else "v1_to_v0_axis_scale"
+        scale = [float(v) for v in rules[rule_id][key]]
+        if self.orientation.get("status") == convert_orientation.STATUS_NOT_ROTATED:
+            scale = [scale[0] * -1.0, scale[1], scale[2] * -1.0]
+        return scale
 
     def mark_section(self, section: str) -> None:
         if section not in self.sections_converted:
@@ -738,12 +762,14 @@ class _ConversionContext:
             "mapping_file": self.mapping_source,
             "mapping_schema_version": self.mapping["schema_version"],
             "coordinate_and_unit_rules": coord_rules_report,
+            "orientation": copy.deepcopy(self.orientation),
             "summary": {
                 "converted_count": len(self.converted),
                 "kept_unconvertible_count": len(self.kept_unconvertible),
                 "information_loss_count": len(self.information_loss),
                 "sections_converted": list(self.sections_converted),
                 "preserved_in_extras": bool(self.preserved_in_extras),
+                "orientation": self.orientation.get("status"),
             },
             "converted": self.converted,
             "kept_unconvertible": self.kept_unconvertible,
@@ -1123,7 +1149,7 @@ def _convert_first_person_v0_to_v1(
     range_maps: dict[str, str] = fp_cfg["look_at_range_maps_v0_to_v1"]
     range_fields: dict[str, str] = fp_cfg["range_map_fields_v0_to_v1"]
     default_curve: list[float] = fp_cfg["v0_default_linear_curve"]
-    offset_scale = ctx.mapping["coordinate_and_unit_rules"]["first_person_offset_axis"]["v0_to_v1_axis_scale"]
+    offset_scale = ctx.vector_axis_scale("first_person_offset_axis")
 
     v1_fp: dict[str, Any] = {}
     v1_look_at: dict[str, Any] = {}
@@ -1659,7 +1685,7 @@ def _convert_springbone_v0_to_v1(
     bg_aliases: dict[str, str] = sb_cfg["v0_field_aliases"]
     unset_center = sb_cfg.get("v0_unset_center_value", -1)
     defaults = sb_cfg["default_joint_params"]
-    axis_scale = ctx.mapping["coordinate_and_unit_rules"]["spring_bone_vector_axis"]["v0_to_v1_axis_scale"]
+    axis_scale = ctx.vector_axis_scale("spring_bone_vector_axis")
     p_scales = ctx.mapping["coordinate_and_unit_rules"]["spring_bone_parameter_scale"]
 
     for key, val in v0_sec.items():
@@ -2353,7 +2379,7 @@ def _convert_first_person_and_look_at_v1_to_v0(
     rm_v1_to_v0 = {v: k for k, v in fp_cfg["look_at_range_maps_v0_to_v1"].items()}
     rm_fields_v1_to_v0 = {v: k for k, v in fp_cfg["range_map_fields_v0_to_v1"].items()}
     default_curve: list[float] = list(fp_cfg["v0_default_linear_curve"])
-    offset_scale = ctx.mapping["coordinate_and_unit_rules"]["first_person_offset_axis"]["v1_to_v0_axis_scale"]
+    offset_scale = ctx.vector_axis_scale("first_person_offset_axis")
 
     v0_fp: dict[str, Any] = {}
     if head_node is not None:
@@ -2940,7 +2966,7 @@ def _convert_springbone_v1_to_v0(
     agg_mode = sb_cfg["v1_to_v0_joint_aggregation"]
     capsule_strategy = sb_cfg["v1_to_v0_capsule_strategy"]
     defaults = sb_cfg["default_joint_params"]
-    axis_scale = ctx.mapping["coordinate_and_unit_rules"]["spring_bone_vector_axis"]["v1_to_v0_axis_scale"]
+    axis_scale = ctx.vector_axis_scale("spring_bone_vector_axis")
     p_scales = ctx.mapping["coordinate_and_unit_rules"]["spring_bone_parameter_scale"]
 
     for key, val in v1_sb.items():
@@ -3411,6 +3437,44 @@ def _attach_preserved_extras(result: dict[str, Any], ctx: _ConversionContext) ->
     }
 
 
+def _convert_materials_v0_to_v1(
+    entries: Any, result: dict[str, Any], ctx: _ConversionContext
+) -> list[str]:
+    """Move VRM/MToon settings to the materials; return the extensions used.
+
+    Entries that were not moved keep the record they always had: the whole list
+    when nothing was moved, otherwise one record per entry.
+    """
+    root = ctx.mapping["extensions"]["vrm0"]["root"]
+    info = ctx.mapping["extensions"]["vrm0"]["out_of_scope_sections"].get("materialProperties", {})
+    reason = str(info.get("reason", "out_of_scope"))
+    detail = str(info.get("detail", "Section 'materialProperties' is out of scope."))
+    section_path = f"{root}.materialProperties"
+
+    outcome = convert_mtoon_v0.migrate_mtoon_materials(result, entries)
+    if not outcome.migrated:
+        ctx.add_kept_unconvertible("root", section_path, entries, reason, detail)
+        return []
+
+    ctx.mark_section("materials")
+    for item in outcome.migrated:
+        path = f"{section_path}[{item.index}]"
+        target = f"materials[{item.index}].extensions.VRMC_materials_mtoon"
+        note = f"Moved the MToon settings of '{entries[item.index].get('name', '')}'."
+        if item.shade_texture_filled:
+            note += " The shade texture was empty, so the main texture is used for it."
+        ctx.add_converted("materials", path, target, "mtoon0_to_mtoon1", note)
+        for sub, why, text, original, new in item.losses:
+            ctx.add_information_loss("materials", f"{path}.{sub}", target, why, text, original, new)
+        for sub, why, text, original in item.unknown:
+            ctx.add_kept_unconvertible("materials", f"{path}.{sub}", original, why, text)
+    moved = {item.index for item in outcome.migrated}
+    for index, entry in enumerate(entries):
+        if index not in moved:
+            ctx.add_kept_unconvertible("root", f"{section_path}[{index}]", entry, reason, detail)
+    return outcome.extensions_used
+
+
 def _run_v0_to_v1(result: dict[str, Any], ctx: _ConversionContext) -> None:
     v0_ext_cfg = ctx.mapping["extensions"]["vrm0"]
     v1_ext_cfg = ctx.mapping["extensions"]["vrm1"]
@@ -3508,7 +3572,12 @@ def _run_v0_to_v1(result: dict[str, Any], ctx: _ConversionContext) -> None:
         "firstPerson",
         "blendShapeMaster",
         "secondaryAnimation",
+        "materialProperties",
     }
+    material_exts: list[str] = []
+    if "materialProperties" in v0_data:
+        material_exts = _convert_materials_v0_to_v1(v0_data["materialProperties"], result, ctx)
+
     for key, val in v0_data.items():
         if key in handled_top:
             continue
@@ -3545,6 +3614,7 @@ def _run_v0_to_v1(result: dict[str, Any], ctx: _ConversionContext) -> None:
     if v1_sb is not None:
         result["extensions"][v1_sb_name] = v1_sb
         added_exts.append(v1_sb_name)
+    added_exts.extend(material_exts)
 
     _update_extension_lists(result, [v0_root], added_exts)
     _attach_preserved_extras(result, ctx)
@@ -3701,7 +3771,31 @@ def convert_version(
     mapping: Mapping[str, Any] | None = None,
     mapping_path: str | Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Convert a glTF JSON dict between VRM 0.x and VRM 1.0 non-destructively."""
+    """Convert a glTF JSON dict between VRM 0.x and VRM 1.0 non-destructively.
+
+    The mesh data of a GLB is not part of its JSON. For a GLB, use
+    :func:`convert_version_with_bin`; here the model then keeps its direction
+    and ``report["orientation"]["status"]`` is ``"not_rotated"``.
+    """
+    result, _, report = convert_version_with_bin(
+        gltf, None, target_version, mapping=mapping, mapping_path=mapping_path
+    )
+    return result, report
+
+
+def convert_version_with_bin(
+    gltf: Mapping[str, Any],
+    bin_chunk: bytes | None,
+    target_version: str | None = None,
+    *,
+    mapping: Mapping[str, Any] | None = None,
+    mapping_path: str | Path | None = None,
+) -> tuple[dict[str, Any], bytes | None, dict[str, Any]]:
+    """Convert glTF JSON together with its GLB BIN chunk; inputs are not modified.
+
+    Returns ``(gltf, bin_chunk, report)``. The returned bytes belong to the
+    returned JSON and must replace the original BIN chunk.
+    """
     if mapping is not None:
         active_mapping = validate_version_mapping(mapping)
         mapping_source = "<in-memory>"
@@ -3713,7 +3807,9 @@ def convert_version(
     source_version = detect_vrm_version(gltf, mapping=active_mapping)
     resolved_target = _normalize_target_version(target_version, source_version)
 
-    result = copy.deepcopy(dict(gltf))
+    result, out_bin, orientation = convert_orientation.rotate_y180(dict(gltf), bin_chunk)
+    if orientation["status"] == convert_orientation.STATUS_NOT_ROTATED:
+        result = copy.deepcopy(result)
     ctx = _ConversionContext(
         source_version=source_version,
         target_version=resolved_target,
@@ -3721,6 +3817,7 @@ def convert_version(
         mapping_source=mapping_source,
         gltf_source=gltf,
     )
+    ctx.orientation = orientation
 
     if source_version == "0.x" and resolved_target == "1.0":
         _run_v0_to_v1(result, ctx)
@@ -3731,7 +3828,7 @@ def convert_version(
             f"Unsupported conversion direction: {source_version} -> {resolved_target}."
         )
 
-    return result, ctx.build_report()
+    return result, out_bin, ctx.build_report()
 
 
 def convert_vrm0_to_vrm1(
@@ -3769,6 +3866,10 @@ def format_version_report_text(report: Mapping[str, Any]) -> str:
             f"Counts: converted={s['converted_count']}, "
             f"kept_unconvertible={s['kept_unconvertible_count']}, "
             f"information_loss={s['information_loss_count']}"
+        ),
+        (
+            f"Model orientation: {report['orientation']['status']} "
+            f"({report['orientation']['detail']})"
         ),
         "",
         "[Coordinate & Unit Conversion Rules]",

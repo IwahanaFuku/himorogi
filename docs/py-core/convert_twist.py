@@ -244,7 +244,8 @@ class _ResolvedChain:
     end_node: int
     source_name: str
     end_name: str
-    source_joint_index: int
+    # None only when no weights are redistributed (see generate_twist_bones).
+    source_joint_index: int | None
     end_joint_index: int | None
     matched_by: str
 
@@ -1072,15 +1073,13 @@ def _try_resolve_named_chain(
     return None
 
 
-def _resolve_target_chains(
+def _find_chain_candidates(
     gltf: Mapping[str, Any],
     chains: Sequence[str | ChainSpec],
-    skin_joints: Sequence[int],
-    parent_map: Mapping[int, int],
-) -> list[_ResolvedChain]:
+) -> list[tuple[str, int, int, str]]:
+    """Resolve chain specifications to ``(name, source_node, end_node, matched_by)``."""
     nodes = gltf["nodes"]
     num_nodes = len(nodes)
-    joint_lookup = {node_idx: j_idx for j_idx, node_idx in enumerate(skin_joints)}
     humanoid_bones = _extract_vrm_humanoid_bones(gltf)
 
     if isinstance(chains, (str, bytes)) or not chains:
@@ -1138,6 +1137,46 @@ def _resolve_target_chains(
             raise TwistInputError(
                 f"Unknown target chain '{item}'. Supported names: {', '.join(supported)}."
             )
+    return candidates
+
+
+def _select_skin_index(
+    gltf: Mapping[str, Any], chains: Sequence[str | ChainSpec]
+) -> int:
+    """Pick the skin that deforms the target chains when the caller names none.
+
+    An avatar often has one skin per mesh, and the first one may be the hair or
+    the face, which never lists the forearm. Among the skins that a mesh uses,
+    the one whose joints contain the most chain source bones wins; ties go to
+    the lowest index.
+    """
+    try:
+        sources = {src for _, src, _, _ in _find_chain_candidates(gltf, chains)}
+    except TwistConversionError:
+        return 0  # The caller resolves the chains again and reports this error.
+    in_use = {n.get("skin") for n in gltf["nodes"] if isinstance(n, Mapping) and "mesh" in n}
+    best_index, best_count = 0, 0
+    for idx, skin in enumerate(gltf["skins"]):
+        joints = skin.get("joints") if isinstance(skin, Mapping) else None
+        if idx not in in_use or not isinstance(joints, list):
+            continue
+        count = sum(1 for src in sources if src in joints)
+        if count > best_count:
+            best_index, best_count = idx, count
+    return best_index
+
+
+def _resolve_target_chains(
+    gltf: Mapping[str, Any],
+    chains: Sequence[str | ChainSpec],
+    skin_joints: Sequence[int],
+    parent_map: Mapping[int, int],
+    other_skin_joints: frozenset[int] = frozenset(),
+) -> list[_ResolvedChain]:
+    nodes = gltf["nodes"]
+    num_nodes = len(nodes)
+    joint_lookup = {node_idx: j_idx for j_idx, node_idx in enumerate(skin_joints)}
+    candidates = _find_chain_candidates(gltf, chains)
 
     resolved: list[_ResolvedChain] = []
     seen_sources: set[int] = set()
@@ -1155,7 +1194,7 @@ def _resolve_target_chains(
                 f"Chain '{name}': end node {end_idx} ({nodes[end_idx].get('name', '<unnamed>')}) "
                 f"is not a descendant of source node {src_idx} ({nodes[src_idx].get('name', '<unnamed>')})."
             )
-        if src_idx not in joint_lookup:
+        if src_idx not in joint_lookup and src_idx not in other_skin_joints:
             raise ChainNotFoundError(
                 f"Chain '{name}': source node {src_idx} ({nodes[src_idx].get('name', '<unnamed>')}) "
                 "is not listed in the target skin's joints."
@@ -1175,7 +1214,7 @@ def _resolve_target_chains(
                 end_node=end_idx,
                 source_name=src_name,
                 end_name=end_name,
-                source_joint_index=joint_lookup[src_idx],
+                source_joint_index=joint_lookup.get(src_idx),
                 end_joint_index=joint_lookup.get(end_idx),
                 matched_by=matched_by,
             )
@@ -1328,6 +1367,8 @@ def generate_twist_bones(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Synthesize virtual twist bones on target chains in a glTF JSON dict.
 
+    Without ``skin_index``, the skin that deforms the target chains is used.
+
     Returns ``(converted_gltf, diff_report)``. Does not mutate ``gltf``.
     """
     _validate_base_gltf(gltf)
@@ -1348,7 +1389,9 @@ def generate_twist_bones(
         )
 
     skins = gltf["skins"]
-    target_skin_idx = 0 if skin_index is None else skin_index
+    target_skin_idx = (
+        _select_skin_index(gltf, chains) if skin_index is None else skin_index
+    )
     if not _is_int(target_skin_idx) or not (0 <= target_skin_idx < len(skins)):
         raise TwistInputError(
             f"Invalid skin_index {target_skin_idx!r}; glTF has {len(skins)} skin(s)."
@@ -1375,7 +1418,20 @@ def generate_twist_bones(
     world_bind = _compute_world_matrices(nodes_orig, parent_map)
     decoded_buffers, binary_skip_reason = _decode_buffers_for_twist(gltf)
 
-    resolved_chains = _resolve_target_chains(gltf, chains, orig_joints, parent_map)
+    # Without readable buffers only nodes and constraints are added, so chains
+    # deformed by different skins can be handled together.
+    other_skin_joints: frozenset[int] = frozenset()
+    if skin_index is None and decoded_buffers is None:
+        other_skin_joints = frozenset(
+            joint
+            for skin in skins
+            if isinstance(skin, Mapping) and isinstance(skin.get("joints"), list)
+            for joint in skin["joints"]
+            if _is_int(joint)
+        )
+    resolved_chains = _resolve_target_chains(
+        gltf, chains, orig_joints, parent_map, other_skin_joints
+    )
 
     ibms: list[list[float]] = []
     if decoded_buffers is not None:
@@ -1863,6 +1919,27 @@ def generate_twist_bones(
             "modifying binary buffer data is out of scope."
         ]
     return result, diff_report
+
+
+def build_not_applied_report(error: ChainNotFoundError) -> dict[str, Any]:
+    """Report for a model that has no usable target chain, so nothing was added."""
+    return {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "not_applied": {"reason": "target_chain_not_found", "detail": str(error)},
+        "chains": [],
+        "added_bones": [],
+        "roll_drives": [],
+        "summary": {
+            "chains_processed": 0,
+            "bones_added": 0,
+            "constraints_emitted": 0,
+            "redistributed_vertices": 0,
+            "untouched_vertices": 0,
+            "joint_count_before": 0,
+            "joint_count_after": 0,
+            "not_applied": "target_chain_not_found",
+        },
+    }
 
 # ---------------------------------------------------------------------------
 # LBS evaluation & cross-section collapse measurement (for verification)
