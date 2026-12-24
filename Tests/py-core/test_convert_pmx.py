@@ -223,8 +223,122 @@ class ConvertTest(unittest.TestCase):
         for i, v in enumerate(model.vertices):
             if model.bone("右のすね") in v[4]:
                 self.assertTrue(i >= 0)
-        with self.assertRaisesRegex(cp.PmxConversionError, r"rightLowerLeg \(右ひざ"):
+        with self.assertRaisesRegex(cp.PmxConversionError, r"右ひざ（rightLowerLeg）"):
             self.convert(model)
+
+    def renamed(self, table, model=None):
+        """The figure with other bone names. The table is applied to every reference."""
+        model = model or fx.humanoid()
+        new = lambda n: table.get(n, n)  # noqa: E731
+        model.bones = [
+            (new(n), new(p), at, {k: (new(v[0]), v[1]) if k == "grant" else
+                                  (new(v[0]), [new(x) for x in v[1]]) if k == "ik" else v for k, v in extra.items()})
+            for n, p, at, extra in model.bones
+        ]
+        return model
+
+    def test_spellings_of_bone_names(self):
+        """The same figure must be found under every spelling, with the same joints."""
+        sided = ("肩", "腕", "ひじ", "手首", "足", "ひざ", "足首", "中指１")
+        middle = ("下半身", "上半身", "上半身2", "首", "頭")
+        full = {n: n.replace("2", "２") + " " for n in middle}
+        spellings = {
+            "full width": ({**full}, "{s}{n}", sided, "左右"),
+            "suffix": ({}, "{n}.{s}", sided, "LR"),
+            "kanji": ({}, "{s}{n}", ("肩", "腕", "肘", "手首", "足", "膝", "足首", "中指1"), "左右"),
+            "katakana": ({}, "{s}{n}", ("肩", "腕", "ヒジ", "手首", "足", "ヒザ", "足首", "中指1"), "左右"),
+            "english": (dict(zip(middle, ("LowerBody", "upper_body", "upper body 2", "Neck", "HEAD"))), "{n}_{s}",
+                        ("shoulder", "arm", "elbow", "wrist", "leg", "knee", "ankle", "middle1"), "LR"),
+            "camel": (dict(zip(middle, ("lowerBody", "upperBody", "upperBody2", "neck", "head"))), "{n}{s}",
+                      ("shoulder", "arm", "elbow", "wrist", "leg", "knee", "ankle", "middle1"), "LR"),
+            "no gap": (dict(zip(middle, ("lowerbody", "upperbody", "upperbody2", "neck", "head"))), "{s}{n}",
+                       ("shoulder", "arm", "elbow", "wrist", "leg", "knee", "ankle", "middle1"), "lr"),
+            "unity": (dict(zip(middle, ("Hips", "Spine", "Chest", "Neck", "Head"))), "{s}{n}",
+                      ("Shoulder", "UpperArm", "LowerArm", "Hand", "UpperLeg", "LowerLeg", "Foot", "MiddleProximal"),
+                      ("Left", "Right")),
+            "mixamo": (dict(zip(middle, (f"mixamorig:{n}" for n in ("Hips", "Spine", "Spine1", "Neck", "Head")))),
+                       "mixamorig:{s}{n}",
+                       ("Shoulder", "Arm", "ForeArm", "Hand", "UpLeg", "Leg", "Foot", "HandMiddle1"), ("Left", "Right")),
+            "biped": (dict(zip(middle, (f"Bip001 {n}" for n in ("Pelvis", "Spine", "Spine1", "Neck", "Head")))),
+                      "Bip001 {s} {n}",
+                      ("Clavicle", "UpperArm", "Forearm", "Hand", "Thigh", "Calf", "Foot", "Middle1"), "LR"),
+        }
+        wanted = self.convert().human
+        for name, (table, pattern, names, sides) in spellings.items():
+            with self.subTest(name):
+                table = dict(table)
+                for ja, mark in zip("左右", sides):
+                    for old, new in zip(sided, names):
+                        table[ja + old] = pattern.format(s=mark, n=new)
+                got = self.convert(self.renamed(table))
+                self.assertEqual(got.human, wanted)
+
+    def test_names_cut_off_at_fifteen_bytes(self):
+        table = {}
+        for ja, mark in zip("左右", ("Left", "Right")):
+            table[ja + "中指１"] = (mark + "MiddleProximal")[:15]
+            table[ja + "ひざ"] = (mark + "LowerLeg")[:15]
+        vrm = self.convert(self.renamed(table))
+        self.assertEqual(vrm.nodes[vrm.human["rightMiddleProximal"]]["name"], "RightMiddleProx")
+        # Nine letters fit several bones, or are simply another word: no guess.
+        prefix = cp.load_name_rules()
+        for name in ("LeftI", "mixamorig:LeftF", "LeftLittleThing"):
+            bones = [cp.px.PmxBone(name, "", (0, 0, 0), -1, 0, 0)]
+            self.assertEqual(cp._BoneNames(bones, prefix).tables[2], {}, name)
+
+    def test_upper_bodies(self):
+        """Without 上半身2 or shoulders the tree still closes; 上半身3 alone is the chest."""
+        vrm = self.convert(self.renamed({"上半身2": "胴"}))
+        self.assertNotIn("chest", vrm.human)
+        vrm = self.convert(self.renamed({"上半身2": "上半身3", "左肩": "左飾り", "右肩": "右飾り"}))
+        self.assertEqual(vrm.nodes[vrm.human["chest"]]["name"], "上半身3")
+        self.assertNotIn("leftShoulder", vrm.human)
+        self.assertNotIn("upperChest", vrm.human)
+        model = fx.humanoid()
+        at = [b[0] for b in model.bones].index("首")
+        model.bones[at] = ("首", "上半身3", *model.bones[at][2:])
+        model.bones.append(("上半身3", "上半身2", (0, 15, 0), {}))
+        vrm = self.convert(model)
+        self.assertEqual(vrm.nodes[vrm.human["upperChest"]]["name"], "上半身3")
+        # An optional name on a bone above the spine is not used.
+        vrm = self.convert(self.renamed({"上半身2": "胴", "グルーブ": "chest"}))
+        self.assertNotIn("chest", vrm.human)
+
+    def thumbs(self, *shares, names=("親指０", "親指１", "親指２")):
+        """Put thumb bones at shares of the palm length and return the left thumb."""
+        model = fx.humanoid()
+        model.bones = [b for b in model.bones if "親指" not in b[0]]
+        for side, s in (("左", 1), ("右", -1)):
+            x, y, z = model.position(side + "手首")
+            parent = side + "手首"
+            for name, share in zip(names, shares):
+                model.bones.append((side + name, parent, (x, y, z - 0.9 * share), {}))
+                parent = side + name
+        vrm = self.convert(model)
+        self.assertTrue(vrm_output_verify.verify_gltf(vrm.gltf)["summary"]["ok"])
+        for name, node in vrm.human.items():
+            if name.endswith("ThumbProximal"):  # the specification asks for its parent
+                self.assertEqual(vrm.parent[node], vrm.human[name.replace("Proximal", "Metacarpal")])
+        found = {k[9:]: vrm.nodes[v]["name"][1:] for k, v in vrm.human.items() if k.startswith("leftThumb")}
+        return found, vrm
+
+    def test_thumbs(self):
+        every = {"Metacarpal": "親指０", "Proximal": "親指１", "Distal": "親指２"}
+        self.assertEqual(self.thumbs(0.35, 0.72, 1.05)[0], every)
+        self.assertEqual(self.report["skeleton"]["added_joints"], [])
+        # No 親指０ and 親指１ out at the knuckle: the joint in the palm is added.
+        found, vrm = self.thumbs(0.72, 1.05, names=("親指１", "親指２"))
+        self.assertEqual(found, every)
+        self.assertEqual(self.report["skeleton"]["added_joints"], ["左親指０", "右親指０"])
+        wrist, palm, knuckle = (vrm.world(vrm.human["left" + n]) for n in ("Hand", "ThumbMetacarpal", "ThumbProximal"))
+        self.near(palm, [(a + b) / 2 for a, b in zip(wrist, knuckle)])
+        # No 親指０ and 親指１ in the palm: the names mean the first two joints.
+        self.assertEqual(self.thumbs(0.35, 0.72, names=("親指１", "親指２"))[0],
+                         {"Metacarpal": "親指１", "Proximal": "親指２"})
+        self.assertEqual(self.thumbs(0.35, 0.72, 1.05, names=("ThumbProximal", "ThumbIntermediate", "ThumbDistal"))[0],
+                         {"Metacarpal": "ThumbProximal", "Proximal": "ThumbIntermediate", "Distal": "ThumbDistal"})
+        self.assertEqual(self.thumbs(0.35, 0.72, 1.05, names=("ThumbMetacarpal", "ThumbProximal", "ThumbDistal"))[0],
+                         {k: "Thumb" + k for k in every})
 
     # -- weights -------------------------------------------------------------
 
