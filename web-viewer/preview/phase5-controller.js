@@ -265,13 +265,12 @@ export function initPhase5Controller(ctx) {
   function renderDiagnosticsSummary(snap) {
     if (!el.diagSummary) return;
     const fpsStr = snap && snap.fps > 0 ? `${snap.fps.toFixed(1)} FPS (${snap.frameMs.toFixed(1)} ms)` : '-- FPS';
-    const fmtStats = (label, s) =>
+    const row = (label, s) =>
       s
-        ? `${label}: ${s.triangles.toLocaleString()} tris / ${s.vertices.toLocaleString()} verts / ${s.meshes} meshes / ${s.materials} mats / ${s.bones} bones`
-        : `${label}: 未読込`;
+        ? `<tr><th>${label}</th><td>${s.triangles.toLocaleString()} 三角形、${s.vertices.toLocaleString()} 頂点、材質 ${s.materials}、骨 ${s.bones}</td></tr>`
+        : '';
     el.diagSummary.innerHTML =
-      `<span class="badge">${escapeHtml(fpsStr)}</span> ` +
-      `<span class="mono small">${escapeHtml(fmtStats('Before', snap?.left))} | ${escapeHtml(fmtStats('After', snap?.right))}</span>`;
+      `<table class="facts"><tbody><tr><th>速さ</th><td>${escapeHtml(fpsStr)}</td></tr>${row('変換前', snap?.left)}${row('変換後', snap?.right)}</tbody></table>`;
   }
 
   comparison.onDiagnosticsTick = (snap) => {
@@ -335,32 +334,17 @@ export function initPhase5Controller(ctx) {
     if (!el.lightProfileBar) return;
     const describePane = (title, pane) => {
       const st = pane?.lighting?.getState();
-      if (!st) return `<div class="p5-prof-pill"><strong>${escapeHtml(title)}</strong>: 未初期化</div>`;
+      if (!st) return '';
       const prof = st.modelMaterialProfile;
-      const comp = `MToon:${prof.mtoonCount} / PBR:${prof.pbrCount} / MMD:${prof.mmdCount}`;
-      const dualBadge = prof.isDualVrmPbrMtoon
-        ? '<span class="badge warn">二重構造 VRM (MToon+PBR)</span>'
-        : '';
-      const pmxBadge = st.activeTarget === 'pmx'
-        ? '<span class="badge ok">PMX MMDリグ保護 (IBL=OFF, key≦1.0)</span>'
-        : '';
-      const sysBadgeCls = st.activeSystem === 'pbr' ? 'ok' : st.activeSystem === 'mmd' ? 'warn' : '';
-      return `
-        <div class="p5-prof-pill">
-          <strong>${escapeHtml(title)}</strong>
-          <span class="badge ${sysBadgeCls}">${escapeHtml(st.activeSpec.label)}</span>
-          <span class="mono small">${escapeHtml(st.activeSpec.summary)}</span>
-          <span class="mono small muted-txt">[${escapeHtml(comp)}]</span>
-          ${dualBadge}${pmxBadge}
-        </div>
-      `;
+      const comp = `MToon ${prof.mtoonCount}、PBR ${prof.pbrCount}、MMD ${prof.mmdCount}`;
+      return `<p><strong>${escapeHtml(title)}</strong> ${escapeHtml(st.activeSpec.label)}<br />${escapeHtml(st.activeSpec.summary)}<br />${escapeHtml(comp)}</p>`;
     };
 
     const iblNote = comparison.leftPane?.lighting?.iblStatusNote || '';
     el.lightProfileBar.innerHTML =
-      describePane('Before (左)', comparison.leftPane) +
-      describePane('After (右)', comparison.rightPane) +
-      `<div class="small muted-txt">IBL 状態: ${escapeHtml(iblNote)}</div>`;
+      describePane('変換前', comparison.leftPane) +
+      describePane('変換後', comparison.rightPane) +
+      `<p>${escapeHtml(iblNote)}</p>`;
   }
 
   function getActiveMaterialPane() {
@@ -382,8 +366,9 @@ export function initPhase5Controller(ctx) {
     if (el.matCountBadge) {
       const mtCount = inspectedMaterials.mtoonEntries.length;
       const otherCount = inspectedMaterials.materials.length - mtCount;
-      el.matCountBadge.textContent = `MToon編集対象: ${mtCount} / その他(対象外): ${otherCount}`;
-      el.matCountBadge.className = mtCount > 0 ? 'badge ok' : 'badge';
+      el.matCountBadge.textContent = otherCount > 0
+        ? `編集できるのは MToon の材質 ${mtCount} 個です。ほかの ${otherCount} 個は変えられません。`
+        : '';
     }
 
     if (selectedMaterialId && !inspectedMaterials.materials.some((m) => m.id === selectedMaterialId)) {
@@ -416,7 +401,7 @@ export function initPhase5Controller(ctx) {
     });
 
     if (list.length === 0) {
-      el.matList.innerHTML = '<div class="small muted-txt p5-empty-note">マテリアルがありません（VRM モデルを読み込んでください）。</div>';
+      el.matList.innerHTML = '<p class="note">材質が見つかりません。</p>';
       return;
     }
 
@@ -424,22 +409,18 @@ export function initPhase5Controller(ctx) {
       .map((m) => {
         const activeCls = m.id === selectedMaterialId ? ' active' : '';
         const disCls = m.editable ? '' : ' readonly';
-        const modDot = m.modified ? '<span class="p5-mod-dot" title="変更済み">●</span>' : '';
+        const modDot = m.modified ? '<span class="muted">変更</span>' : '';
         const sysTag =
           m.system === 'mtoon'
-            ? '<span class="badge ok">MToon</span>'
-            : m.system === 'pbr'
-              ? '<span class="badge">PBR (対象外)</span>'
-              : m.system === 'mmd'
-                ? '<span class="badge warn">MMD (対象外)</span>'
-                : '<span class="badge">Other (対象外)</span>';
+            ? ''
+            : '<span class="muted">変えられません</span>';
         const swatch = m.editable && m.current
           ? `<span class="p5-swatch-pair"><span class="p5-swatch" style="background:${escapeHtml(m.current.colorHex)}"></span><span class="p5-swatch" style="background:${escapeHtml(m.current.shadeColorHex)}"></span></span>`
           : '';
         return `
           <button type="button" class="p5-mat-row${activeCls}${disCls}" data-mat-id="${escapeHtml(m.id)}">
-            <span class="p5-mat-row-name">${swatch}${modDot}${escapeHtml(m.name)}</span>
-            <span class="p5-mat-row-meta">${sysTag}</span>
+            <span class="p5-mat-row-name">${swatch}${escapeHtml(m.name)}</span>
+            ${modDot}${sysTag}
           </button>
         `;
       })
@@ -460,8 +441,8 @@ export function initPhase5Controller(ctx) {
       if (el.matEditorEmpty) {
         el.matEditorEmpty.hidden = false;
         el.matEditorEmpty.textContent = entry
-          ? `「${entry.name}」は ${entry.typeName} (${entry.system.toUpperCase()}) のため編集対象外です（PBR / MMD は上のライティングリグで調整してください）。`
-          : '左の一覧から MToon マテリアルを選択してください。';
+          ? `「${entry.name}」は MToon ではないので変えられません。`
+          : '';
       }
       if (el.matEditorBody) el.matEditorBody.hidden = true;
       return;
@@ -476,7 +457,7 @@ export function initPhase5Controller(ctx) {
       const texBadges = entry.textures.length > 0
         ? entry.textures.map((t) => `<span class="badge">${escapeHtml(t)}</span>`).join(' ')
         : '<span class="badge">テクスチャなし</span>';
-      const modBadge = entry.modified ? '<span class="badge warn">変更中</span>' : '<span class="badge ok">元値</span>';
+      const modBadge = entry.modified ? '' : '';
       el.matSelectedBadges.innerHTML = `${modBadge} <span class="badge">${escapeHtml(entry.typeName)}</span> ${texBadges}`;
     }
 
@@ -542,8 +523,7 @@ export function initPhase5Controller(ctx) {
     if (!meta || !meta.present) {
       return `
         <div class="p5-meta-card empty">
-          <h4>${escapeHtml(meta?.paneLabel || 'モデル')}</h4>
-          <div class="small muted-txt">モデル未読込</div>
+          <p class="note">モデルを開くと表示します。</p>
         </div>
       `;
     }
@@ -574,7 +554,7 @@ export function initPhase5Controller(ctx) {
     const permRows = (meta.permissions || [])
       .map(
         (p) =>
-          `<tr><th>${escapeHtml(p.label)}</th><td><span class="badge ${escapeHtml(p.level)}">${escapeHtml(p.value)}</span></td></tr>`
+          `<tr><th>${escapeHtml(p.label)}</th><td class="perm ${escapeHtml(p.level)}">${escapeHtml(p.value)}</td></tr>`
       )
       .join('');
 
@@ -593,18 +573,18 @@ export function initPhase5Controller(ctx) {
         .join('');
       pmxBlock = `
         <div class="p5-meta-subblock">
-          <h5>PMX ヘッダ・コメント</h5>
-          ${pi.commentJP ? `<pre class="p5-doc-pre">${escapeHtml(pi.commentJP)}</pre>` : '<div class="small muted-txt">日本語コメントなし</div>'}
-          ${pi.commentEN ? `<details class="p5-doc-details"><summary class="small">English Comment</summary><pre class="p5-doc-pre">${escapeHtml(pi.commentEN)}</pre></details>` : ''}
-          ${pi.gateReason ? `<div class="small"><strong>規約ゲート理由:</strong> ${escapeHtml(pi.gateReason)}</div>` : ''}
-          ${docsHtml ? `<h5>同梱 README / ライセンス文書</h5>${docsHtml}` : ''}
+          <h5>モデルに書かれた説明</h5>
+          ${pi.commentJP ? `<pre class="p5-doc-pre">${escapeHtml(pi.commentJP)}</pre>` : '<p class="note">説明はありません。</p>'}
+          ${pi.commentEN ? `<details class="p5-doc-details"><summary>英語の説明</summary><pre class="p5-doc-pre">${escapeHtml(pi.commentEN)}</pre></details>` : ''}
+          ${pi.gateReason ? `<p class="note">${escapeHtml(pi.gateReason)}</p>` : ''}
+          ${docsHtml ? `<h5>一緒に入っていた文書</h5>${docsHtml}` : ''}
         </div>
       `;
     }
 
     const sampleBlock = meta.sampleCredit
       ? `<div class="p5-sample-credit small">
-           <strong>サンプル出所:</strong> ${escapeHtml(meta.sampleCredit.label)} — ${escapeHtml(meta.sampleCredit.license)}
+           サンプルの出所: ${escapeHtml(meta.sampleCredit.label)}、${escapeHtml(meta.sampleCredit.license)}
            ${safeHref(meta.sampleCredit.sourceUrl) ? ` (<a href="${escapeHtml(safeHref(meta.sampleCredit.sourceUrl))}" target="_blank" rel="noopener noreferrer">公式ソース</a>)` : ''}
          </div>`
       : '';
@@ -614,29 +594,28 @@ export function initPhase5Controller(ctx) {
         <div class="p5-meta-head">
           ${thumbHtml}
           <div class="p5-meta-title-block">
-            <div class="p5-meta-kicker">${escapeHtml(meta.paneLabel)} <span class="badge ok">${escapeHtml(meta.format)}</span></div>
             <h4>${escapeHtml(meta.title || meta.fileName || '(名称なし)')}</h4>
             ${meta.titleEn ? `<div class="small muted-txt">${escapeHtml(meta.titleEn)}</div>` : ''}
-            <div class="mono small muted-txt">${escapeHtml(meta.fileName)}</div>
+            <div class="note">${escapeHtml([meta.paneLabel, meta.format, meta.fileName].filter(Boolean).join('、'))}</div>
           </div>
         </div>
 
         <table class="p5-meta-table">
           <tbody>
             ${row('バージョン', meta.version)}
-            ${row('作者 (Authors)', (meta.authors || []).join(', '))}
-            ${row('著作権 (Copyright)', meta.copyright)}
-            ${row('連絡先 (Contact)', meta.contact)}
-            ${row('参照 (References)', (meta.references || []).join(', '))}
-            ${row('生成ツール (Generator)', meta.generator)}
+            ${row('作者', (meta.authors || []).join(', '))}
+            ${row('著作権', meta.copyright)}
+            ${row('連絡先', meta.contact)}
+            ${row('参照元', (meta.references || []).join(', '))}
+            ${row('作成ツール', meta.generator)}
             ${row('ライセンス', meta.license?.name)}
             ${row('ライセンス URL', meta.license?.url, true)}
             ${row('その他規約 URL', meta.license?.otherLicenseUrl, true)}
-            ${row('サードパーティ規約', meta.license?.thirdPartyLicenses)}
+            ${row('第三者の規約', meta.license?.thirdPartyLicenses)}
           </tbody>
         </table>
 
-        ${permRows ? `<h5>利用許諾・ライセンス条件</h5><table class="p5-meta-table"><tbody>${permRows}</tbody></table>` : ''}
+        ${permRows ? `<h5>使ってよい範囲</h5><table class="p5-meta-table"><tbody>${permRows}</tbody></table>` : ''}
         ${pmxBlock}
         ${sampleBlock}
       </div>
@@ -653,7 +632,7 @@ export function initPhase5Controller(ctx) {
 
     const beforeMeta = pkg
       ? extractModelMetadata({
-          paneLabel: '変換前 (Before)',
+          paneLabel: '変換前',
           fileName: pkg.name,
           bytes: pkg.primaryFile?.bytes || null,
           pkg,
@@ -661,11 +640,11 @@ export function initPhase5Controller(ctx) {
           sessionInfo: comparison.leftPane?.sessionInfo || null,
           pmxGate,
         })
-      : { present: false, paneLabel: '変換前 (Before)' };
+      : { present: false, paneLabel: '変換前' };
 
     const afterMeta = afterModel
       ? extractModelMetadata({
-          paneLabel: '変換後 (After)',
+          paneLabel: '変換後',
           fileName: afterModel.name,
           bytes: afterModel.bytes || null,
           pkg: null,
@@ -673,7 +652,7 @@ export function initPhase5Controller(ctx) {
           sessionInfo: comparison.rightPane?.sessionInfo || null,
           pmxGate: null,
         })
-      : { present: false, paneLabel: '変換後 (After)' };
+      : { present: false, paneLabel: '変換後' };
 
     const mode = el.metaPane?.value || 'both';
     if (mode === 'left') {
@@ -717,7 +696,7 @@ export function initPhase5Controller(ctx) {
     const afterModel = ctx.getLastAfterModel ? ctx.getLastAfterModel() : null;
     const modelStem = target === 'right' && afterModel ? afterModel.name : pkg?.name || 'himorogi';
 
-    setStatus(el.shotStatus, '高解像度 PNG をレンダリング中...', 'warn');
+    setStatus(el.shotStatus, '画像を作っています', 'busy');
     try {
       const res = await captureHighResScreenshot({
         comparison,
@@ -738,29 +717,27 @@ export function initPhase5Controller(ctx) {
       if (el.shotPreviewImg) el.shotPreviewImg.src = lastShotUrl;
       if (el.shotPreviewWrap) el.shotPreviewWrap.hidden = false;
 
-      const alphaPct = (res.transparentStats.transparentRatio * 100).toFixed(1);
       const alphaText = res.transparentRequested
         ? res.transparentStats.hasTransparency
-          ? `透過確認 OK (alpha=0 領域 ${alphaPct}%)`
-          : '注意: 透過ピクセル未検出（カメラが全面被写体または背景設定を確認）'
-        : '現在背景付き PNG';
+          ? '背景は透明です'
+          : '透明な部分がありません'
+        : '背景つき';
 
       if (el.shotPreviewMeta) {
         el.shotPreviewMeta.innerHTML =
-          `<strong>${escapeHtml(res.fileName)}</strong> — ${res.width}×${res.height} px / ${formatBytes(res.byteLength)} / ` +
-          `<span class="badge ${res.transparentRequested && res.transparentStats.hasTransparency ? 'ok' : ''}">${escapeHtml(alphaText)}</span>`;
+          `${res.width}×${res.height}、${formatBytes(res.byteLength)}、${escapeHtml(alphaText)}`;
       }
 
       triggerDownload(res.blob, res.fileName);
       setStatus(
         el.shotStatus,
-        `PNG 保存完了: ${res.fileName} (${res.width}×${res.height}, ${formatBytes(res.byteLength)}, ${alphaText})`,
+        `${res.fileName} を保存しました。`,
         'ok'
       );
     } catch (err) {
       setStatus(
         el.shotStatus,
-        `スクリーンショット撮影エラー: ${err instanceof Error ? err.message : String(err)}`,
+        `画像を保存できませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     } finally {
@@ -772,18 +749,10 @@ export function initPhase5Controller(ctx) {
     if (!el.vidCaps) return;
     const caps = detectSupportedVideoFormats();
     if (!caps.supported) {
-      el.vidCaps.innerHTML = '<span class="badge err">このブラウザは MediaRecorder 非対応です</span>';
+      el.vidCaps.innerHTML = 'このブラウザでは動画を録れません。';
       return;
     }
-    const mp4Badge = caps.mp4
-      ? `<span class="badge ok">MP4 対応 (${escapeHtml(caps.mp4)})</span>`
-      : '<span class="badge warn">MP4 ネイティブ非対応 (WebM 自動フォールバック)</span>';
-    const webmBadge = caps.webmVp9
-      ? '<span class="badge ok">WebM VP9 対応</span>'
-      : caps.webmVp8
-        ? '<span class="badge ok">WebM VP8 対応</span>'
-        : '';
-    el.vidCaps.innerHTML = `${mp4Badge} ${webmBadge}`;
+    el.vidCaps.textContent = caps.mp4 ? '' : 'このブラウザでは MP4 を作れないので、WebM で保存します。';
   }
 
   function finishVideoRecordingUi(result) {
@@ -802,14 +771,12 @@ export function initPhase5Controller(ctx) {
     if (el.vidPreviewWrap) el.vidPreviewWrap.hidden = false;
     if (el.vidPreviewMeta) {
       el.vidPreviewMeta.innerHTML =
-        `<strong>${escapeHtml(result.fileName)}</strong> — ${result.width}×${result.height} / ${result.durationSec.toFixed(1)}秒 (${result.framesRecorded} frames) / ${formatBytes(result.byteLength)} / ` +
-        `<span class="badge ok">${escapeHtml(result.mimeType)}</span>`;
+        `${result.width}×${result.height}、${result.durationSec.toFixed(1)} 秒、${formatBytes(result.byteLength)}`;
     }
 
-    const fbNote = result.fallbackNote ? ` ※${result.fallbackNote}` : '';
     setStatus(
       el.vidStatus,
-      `動画書き出し完了: ${result.fileName} (${formatBytes(result.byteLength)}, ${result.durationSec.toFixed(1)}秒)${fbNote}`,
+      `${result.fileName} を保存しました。${result.fallbackNote || ''}`,
       'ok'
     );
     triggerDownload(result.blob, result.fileName);
@@ -818,7 +785,7 @@ export function initPhase5Controller(ctx) {
   function startVideoRecording() {
     if (videoRecorder.isRecording()) return;
     if (promo && promo.isRunning()) {
-      setStatus(el.vidStatus, '売り動画モードが実行中です。先にキャンセルまたは完了を待ってください。', 'warn');
+      setStatus(el.vidStatus, '紹介動画を作っています。終わるまで待つか、中止してください。', 'warn');
       return;
     }
     const target = el.vidTarget?.value || 'left';
@@ -864,12 +831,12 @@ export function initPhase5Controller(ctx) {
         backdropColor,
         rewindAndPlay: Boolean(el.vidRewind?.checked),
         modelStem,
-        onProgress: ({ elapsedSec, framesRecorded, targetDurationSec }) => {
-          const targetTag = targetDurationSec > 0 ? ` / ${targetDurationSec.toFixed(1)}秒` : ' (手動停止待ち)';
+        onProgress: ({ elapsedSec, targetDurationSec }) => {
+          const targetTag = targetDurationSec > 0 ? ` / ${targetDurationSec.toFixed(1)}` : '';
           setStatus(
             el.vidStatus,
-            `録画中 [${started.mimeType}] — ${elapsedSec.toFixed(1)}秒${targetTag} (${framesRecorded} frames)`,
-            'warn'
+            `録画しています ${elapsedSec.toFixed(1)}${targetTag} 秒`,
+            'busy'
           );
         },
         onAutoStopped: (res) => {
@@ -879,23 +846,22 @@ export function initPhase5Controller(ctx) {
 
       if (el.btnVidStart) el.btnVidStart.disabled = true;
       if (el.btnVidStop) el.btnVidStop.disabled = false;
-      const fb = started.fallbackNote ? ` (${started.fallbackNote})` : '';
-      setStatus(el.vidStatus, `録画開始: ${started.width}×${started.height} @ ${started.fps}fps [${started.mimeType}]${fb}`, 'warn');
+      setStatus(el.vidStatus, `録画しています。${started.fallbackNote || ''}`, 'busy');
     } catch (err) {
-      setStatus(el.vidStatus, `録画開始エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.vidStatus, `録画を始められませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     }
   }
 
   async function stopVideoRecording() {
     if (!videoRecorder.isRecording()) return;
     if (el.btnVidStop) el.btnVidStop.disabled = true;
-    setStatus(el.vidStatus, '録画を停止して動画ファイルを生成中...', 'warn');
+    setStatus(el.vidStatus, '動画を保存しています', 'busy');
     try {
       const res = await videoRecorder.stop();
       finishVideoRecordingUi(res);
     } catch (err) {
       if (el.btnVidStart) el.btnVidStart.disabled = false;
-      setStatus(el.vidStatus, `録画停止エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.vidStatus, `動画を保存できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     }
   }
 

@@ -26,6 +26,8 @@ import { initPhase3Controller } from './phase3-controller.js';
 import { initPhase4Controller } from './phase4-controller.js';
 import { initPhase5Controller } from './phase5-controller.js';
 import { renderDictLinkSectionHtml } from './phase2-renderers.js';
+import { initShell } from './shell.js';
+import { isSuccess, presetDescription, presetLabel, secondsText, stageLabel } from './labels.js';
 
 const BINARY_ASSET_EXTS = new Set([
   '.png', '.jpg', '.jpeg', '.bmp', '.tga', '.dds', '.webp', '.gif',
@@ -53,11 +55,8 @@ const el = {
 
   selectLayout: document.getElementById('select-layout'),
   chkLinkCam: document.getElementById('chk-link-cam'),
-  btnPlayPause: document.getElementById('btn-play-pause'),
   chkSway: document.getElementById('chk-sway'),
   btnImpulse: document.getElementById('btn-impulse'),
-  btnResetPhase: document.getElementById('btn-reset-phase'),
-  selectExpression: document.getElementById('select-expression'),
   btnResetCam: document.getElementById('btn-reset-cam'),
   chkPmxPhysics: document.getElementById('chk-pmx-physics'),
   pmxPhysicsWarn: document.getElementById('pmx-physics-warn'),
@@ -103,6 +102,8 @@ let phase2 = null;
 let phase3 = null;
 let phase4 = null;
 let phase5 = null;
+let shell = null;
+let workerStatusShown = false;
 let dragDepth = 0;
 
 let worker = null;
@@ -146,9 +147,10 @@ function ensureWorker() {
     if (msg.type === 'status') {
       setBadge(el.badgeWorker, `Pyodide: ${msg.phase}`, 'warn');
       if (isConverting) {
-        setStatus(el.convertStatus, msg.message, 'warn');
+        setStatus(el.convertStatus, '変換の準備をしています。初回は少し時間がかかります。', 'busy');
       } else {
-        setStatus(el.intakeStatus, msg.message, 'warn');
+        setStatus(el.intakeStatus, '準備をしています。初回は少し時間がかかります。', 'busy');
+        workerStatusShown = true;
       }
       return;
     }
@@ -164,6 +166,10 @@ function ensureWorker() {
     const pending = workerPending.get(msg.id);
     if (!pending) return;
     workerPending.delete(msg.id);
+    if (workerStatusShown) {
+      workerStatusShown = false;
+      setStatus(el.intakeStatus, '');
+    }
 
     if (msg.type === 'error') {
       setBadge(el.badgeWorker, 'Pyodide: error', 'err');
@@ -213,7 +219,7 @@ async function loadPipelinePresets() {
   for (const [name, def] of Object.entries(presets)) {
     const opt = document.createElement('option');
     opt.value = name;
-    opt.textContent = `${name} (${(def.stages || []).length}段)`;
+    opt.textContent = presetLabel(name);
     el.selectPreset.appendChild(opt);
   }
   el.selectPreset.value = 'default';
@@ -228,10 +234,10 @@ function updatePresetInfoUI() {
     el.presetStages.innerHTML = '';
     return;
   }
-  el.presetDesc.textContent = def.description || '';
+  el.presetDesc.textContent = presetDescription(name, def.description);
   el.presetStages.innerHTML = (def.stages || [])
-    .map((st, idx) => `<span class="stage-pill">${idx + 1}. ${st.stage}</span>`)
-    .join('<span class="stage-arrow">→</span>');
+    .map((st, idx) => `<li title="${st.stage}">${stageLabel(st.stage)}</li>`)
+    .join('');
 }
 
 // ============================================================================
@@ -243,12 +249,19 @@ function updateConvertButtonState() {
     activePackage &&
     (activePackage.kind === 'vrm' || activePackage.kind === 'gltf-json');
   el.btnRunConvert.disabled = !canConvert;
+  const hasResult = Boolean(lastConversion) && isSuccess(lastConversion.pipelineReport?.status);
   el.btnDownloadZip.disabled = !lastConversion;
+  // A failed run has no model to save, only its records.
+  el.btnDownloadZip.textContent = lastConversion && !hasResult ? '記録を ZIP で保存' : '結果を ZIP で保存';
+  el.btnDownloadZip.classList.toggle('primary', hasResult);
+  el.btnRunConvert.classList.toggle('primary', !hasResult);
+  el.btnRunConvert.textContent = hasResult ? 'もう一度変換する' : '変換する';
   if (phase2) phase2.refreshStates();
   if (phase4) phase4.refreshStates();
 }
 
 async function handleIntakePackage(pkg) {
+  shell.setAfter(false);
   activePackage = null;
   lastConversion = null;
   lastAfterModel = null;
@@ -269,8 +282,8 @@ async function handleIntakePackage(pkg) {
     activePackage = pkg;
     updateConvertButtonState();
     if (phase2) phase2.onBeforeModelChanged();
-    setStatus(el.intakeStatus, `読込中 (変換前 VRM): ${pkg.sourceLabel} ...`, 'warn');
-    comparison.rightPane.clear('変換待機中');
+    setStatus(el.intakeStatus, `${pkg.name} を開いています`, 'busy');
+    comparison.rightPane.clear('まだ変換していません');
     comparison.resetPlaybackPhase();
 
     try {
@@ -284,20 +297,15 @@ async function handleIntakePackage(pkg) {
       if (phase3) await phase3.onModelsChanged({ paneSide: 'both' });
       if (phase4) phase4.onModelsChanged({ paneSide: 'both' });
       if (phase5) phase5.onModelsChanged({ paneSide: 'both' });
-      setStatus(
-        el.intakeStatus,
-        `表示完了 / OK: ${pkg.sourceLabel} — VRM ${info.metaVersion} (${info.modelName}), SpringBone joints=${info.jointCount}`,
-        'ok'
-      );
-      setStatus(
-        el.convertStatus,
-        `変換準備完了: プリセットを選んで「変換実行」を押してください (${pkg.name})。`,
-        ''
-      );
+      selectSuitablePreset(info.metaVersion);
+      setStatus(el.intakeStatus, '');
+      setStatus(el.convertStatus, '');
+      shell.setModel('vrm', pkg.name);
+      shell.closeStart();
     } catch (err) {
       setStatus(
         el.intakeStatus,
-        `VRM 読込エラー (${pkg.name}): ${err instanceof Error ? err.message : String(err)}`,
+        `${pkg.name} を開けませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     }
@@ -309,35 +317,29 @@ async function handleIntakePackage(pkg) {
     updateConvertButtonState();
     if (phase2) phase2.onBeforeModelChanged();
     comparison.leftPane.setMessageOnly(
-      `glTF JSON 読込済み: ${pkg.name}`,
-      'テキスト glTF JSON は変換パイプライン対象として読み込まれました（バイナリメッシュ未同梱のため 3D 表示は省略）。',
-      'glTF JSON 待機'
+      'このファイルは 3D 表示できません',
+      '形のデータが入っていない glTF JSON です。変換と診断はできます。',
+      '表示なし'
     );
-    comparison.rightPane.clear('変換待機中');
+    comparison.rightPane.clear('まだ変換していません');
     if (phase3) await phase3.onModelsChanged({ paneSide: 'both' });
     if (phase4) phase4.onModelsChanged({ paneSide: 'both' });
       if (phase5) phase5.onModelsChanged({ paneSide: 'both' });
-    setStatus(
-      el.intakeStatus,
-      `読込完了 (glTF JSON): ${pkg.sourceLabel} — そのまま Himorogi pipeline 変換を実行できます。`,
-      'ok'
-    );
-    setStatus(
-      el.convertStatus,
-      `変換準備完了: プリセットを選んで「変換実行」を押してください (${pkg.name})。`,
-      ''
-    );
+    setStatus(el.intakeStatus, '');
+    setStatus(el.convertStatus, '');
+    shell.setModel('gltf', pkg.name);
+    shell.closeStart();
   }
 }
 
 async function handlePmxIntake(pkg) {
   setStatus(
     el.intakeStatus,
-    `PMX 規約ゲートを検査中: ${pkg.sourceLabel} ...`,
-    'warn'
+    '利用規約を確認しています',
+    'busy'
   );
-  comparison.leftPane.clear('規約ゲート判定待ち');
-  comparison.rightPane.clear('PMX変換対象外');
+  comparison.leftPane.clear('利用規約を確認中');
+  comparison.rightPane.clear('PMX は変換できません');
 
   // Show candidate picker if ZIP/folder contains multiple .pmx files
   if (pkg.pmxCandidates && pkg.pmxCandidates.length > 1) {
@@ -386,7 +388,7 @@ async function handlePmxIntake(pkg) {
   } catch (err) {
     setStatus(
       el.intakeStatus,
-      `PMX 規約ゲート実行エラー: ${err instanceof Error ? err.message : String(err)}`,
+      `利用規約を確認できませんでした。${err instanceof Error ? err.message : String(err)}`,
       'err'
     );
     return;
@@ -407,6 +409,7 @@ async function handlePmxIntake(pkg) {
   };
   renderPmxTermsGateReport(el.gateReportContainer, gate, {
     ...gateMeta,
+    fileName: pkg.name,
     dictLinkHtml,
   });
   if (phase2) {
@@ -419,23 +422,18 @@ async function handlePmxIntake(pkg) {
   // MANDATORY GATE ENFORCEMENT: only open PMX if verdict === 'convertible' ("可")
   if (gate.verdict !== 'convertible') {
     comparison.leftPane.setMessageOnly(
-      `PMX 表示ブロック (${gate.verdict_ja})`,
-      `規約ゲート判定が「${gate.verdict_ja}」(${gate.reason_code}) のため、この PMX ファイルは開きません。下の規約ゲート判定理由を確認してください。`,
-      `ブロック (${gate.verdict_ja})`
+      'このモデルは開けません',
+      '利用規約を確認できませんでした。',
+      '開けません'
     );
     if (phase3) await phase3.onModelsChanged({ paneSide: 'both' });
     if (phase4) phase4.onModelsChanged({ paneSide: 'both' });
       if (phase5) phase5.onModelsChanged({ paneSide: 'both' });
-    setStatus(
-      el.intakeStatus,
-      `PMX 表示拒否 (${gate.verdict_ja}): ${pkg.name} — 規約ゲートを通過しませんでした (${gate.reason_code})。`,
-      gate.verdict === 'needs_confirmation' ? 'warn' : 'err'
-    );
-    setStatus(
-      el.convertStatus,
-      '規約ゲートを通過しなかった PMX は読み込み・変換できません。',
-      'warn'
-    );
+    setStatus(el.intakeStatus, '');
+    setStatus(el.convertStatus, '');
+    shell.setModel('none');
+    shell.openStart();
+    document.getElementById('start-view').scrollTop = 0;
     return;
   }
 
@@ -444,14 +442,10 @@ async function handlePmxIntake(pkg) {
   updateConvertButtonState();
   setStatus(
     el.intakeStatus,
-    `規約ゲート通過 (可) — PMX および全テクスチャ読み込み中: ${pkg.name} ...`,
-    'warn'
+    `${pkg.name} を開いています`,
+    'busy'
   );
-  setStatus(
-    el.convertStatus,
-    '現在の入力は PMX 形式です。Himorogi コアの pipeline は glTF / GLB / VRM 形式が対象のため、PMX 直接変換はコア未対応（規約ゲート＋表示確認が可能です）。',
-    ''
-  );
+  setStatus(el.convertStatus, '');
 
   try {
     const info = await comparison.leftPane.loadPmxPackage(pkg, {
@@ -464,20 +458,18 @@ async function handlePmxIntake(pkg) {
     if (phase4) phase4.onModelsChanged({ paneSide: 'both' });
       if (phase5) phase5.onModelsChanged({ paneSide: 'both' });
 
-    const sdefMsg = info.sdefInfo?.converted
-      ? ` / ⚠ SDEF近似(${info.sdefInfo.sdefVertexCount}頂点→BDEF2, 原ファイル未変更)`
-      : ' / SDEF=0頂点';
-    const res = info.resourceStats;
-    const resMsg = res ? ` / リソース ${res.itemsLoaded}/${res.itemsTotal} 到着済み` : '';
+    const missing = info.resourceStats?.failedUrls?.length || 0;
     setStatus(
       el.intakeStatus,
-      `表示完了 / OK (PMX): ${pkg.name} — physics=${info.physics}${sdefMsg}${resMsg}`,
-      'ok'
+      missing > 0 ? `画像を ${missing} 個読み込めませんでした。テクスチャも入ったフォルダか ZIP で開き直してください。` : '',
+      missing > 0 ? 'warn' : ''
     );
+    shell.setModel('pmx', pkg.name);
+    shell.closeStart();
   } catch (err) {
     setStatus(
       el.intakeStatus,
-      `PMX 読込エラー (${pkg.name}): ${err instanceof Error ? err.message : String(err)}`,
+      `${pkg.name} を開けませんでした。${err instanceof Error ? err.message : String(err)}`,
       'err'
     );
   }
@@ -499,8 +491,8 @@ async function runConversion() {
 
   setStatus(
     el.convertStatus,
-    `変換を実行中（プリセット: ${presetName} / ${activePackage.name}）... 3D 描画は継続します`,
-    'warn'
+    '変換しています',
+    'busy'
   );
 
   try {
@@ -550,11 +542,8 @@ async function runConversion() {
     }
 
     if (res.outputProduced && res.outputBytes && activePackage.kind === 'vrm') {
-      setStatus(
-        el.convertStatus,
-        `変換＋自動 Verify 完了 — 右画面（変換後）に結果 VRM を読み込み中...`,
-        'warn'
-      );
+      setStatus(el.convertStatus, '変換後のモデルを開いています', 'busy');
+      shell.setAfter(true);
       const outName = `${getBaseStem(activePackage.name)}_${presetName}${res.outputExt}`;
       const rightInfo = await comparison.rightPane.loadVrmBytes(
         res.outputBytes,
@@ -567,49 +556,29 @@ async function runConversion() {
       if (phase3) await phase3.onModelsChanged({ paneSide: 'right' });
       if (phase4) phase4.onModelsChanged({ paneSide: 'right' });
       if (phase5) phase5.onModelsChanged({ paneSide: 'right' });
-      const verifyTag = verifyReport
-        ? verifyReport.summary?.ok
-          ? 'Verify=OK'
-          : `Verify=ISSUE (破損参照 ${verifyReport.summary?.total_broken_refs ?? 0}件)`
-        : 'Verify=未実行';
-      setStatus(
-        el.convertStatus,
-        `変換・右画面表示完了: preset=${presetName} | ${verifyTag} | 実行 ${res.execMs}ms（ZIP ダウンロード可能）`,
-        pipelineReport.status === 'success' && (!verifyReport || verifyReport.summary?.ok) ? 'ok' : 'warn'
-      );
+      setStatus(el.convertStatus, '');
     } else if (res.outputProduced && activePackage.kind === 'gltf-json') {
       if (phase4) phase4.onModelsChanged({ paneSide: 'right' });
       if (phase5) phase5.onModelsChanged({ paneSide: 'right' });
       comparison.rightPane.setMessageOnly(
-        `変換後 glTF JSON 生成済み (${presetName})`,
-        `サイズ ${res.outputByteLength} bytes — ZIP ダウンロードで出力ファイルとレポートを取得できます。`,
-        '変換完了 (JSON)'
+        '変換しました',
+        'glTF JSON は 3D 表示できません。ZIP で保存して確認してください。',
+        '表示なし'
       );
-      setStatus(
-        el.convertStatus,
-        `glTF JSON 変換＋自動 Verify 完了: preset=${presetName} | 実行 ${res.execMs}ms（ZIP ダウンロード可能）`,
-        pipelineReport.status === 'success' ? 'ok' : 'warn'
-      );
+      setStatus(el.convertStatus, '');
     } else {
       comparison.rightPane.setMessageOnly(
-        pipelineReport.status === 'success' ? `読取専用プリセット完了 (${presetName})` : `変換失敗 (${presetName})`,
-        pipelineReport.status === 'success'
-          ? 'このプリセットは変換出力ファイルを作成しない読取専用診断です。下のレポートを確認してください。'
-          : '途中段でエラーが発生したため変換後ファイルは生成されませんでした。下の失敗レポートを確認してください。',
-        pipelineReport.status === 'success' ? '診断完了' : '変換失敗'
+        isSuccess(pipelineReport.status) ? '変換後のモデルはありません' : '変換できませんでした',
+        '',
+        '表示なし'
       );
-      setStatus(
-        el.convertStatus,
-        pipelineReport.status === 'success'
-          ? `読取専用プリセット完了 (${presetName}) | 実行 ${res.execMs}ms（レポート ZIP ダウンロード可能）`
-          : `変換失敗 (${presetName}): ${pipelineReport.failed_stage?.reason || 'レポートを確認してください'}`,
-        pipelineReport.status === 'success' ? 'ok' : 'err'
-      );
+      shell.setAfter(false);
+      setStatus(el.convertStatus, '');
     }
   } catch (err) {
     setStatus(
       el.convertStatus,
-      `変換実行エラー: ${err instanceof Error ? err.message : String(err)}`,
+      `変換できませんでした。${err instanceof Error ? err.message : String(err)}`,
       'err'
     );
   } finally {
@@ -699,11 +668,27 @@ function downloadResultZip() {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+function applyLayout(mode) {
+  el.stageGrid.dataset.layout = mode;
+  el.paneLeftWrap.hidden = mode === 'right';
+  el.paneRightWrap.hidden = mode === 'left';
+  comparison.setLayoutMode(mode);
+}
+
+/** VRM 0.x cannot use the VRM 1.0 presets, so start from the one that upgrades it. */
+function selectSuitablePreset(metaVersion) {
+  const isV0 = String(metaVersion).startsWith('0');
+  const current = el.selectPreset.value;
+  if (isV0 && !current.startsWith('vrm0-')) el.selectPreset.value = 'vrm0-to-vrm1-full';
+  if (!isV0 && current.startsWith('vrm0-')) el.selectPreset.value = 'default';
+  updatePresetInfoUI();
+}
+
 // ============================================================================
 // UI Event Wiring
 // ============================================================================
 function wireEvents() {
-  el.btnToggleWebGL.textContent = forceWebGL ? 'WebGPU 優先へ切替' : 'WebGL2 強制で再読込';
+  el.btnToggleWebGL.textContent = forceWebGL ? 'WebGPU で開き直す' : 'WebGL2 で開き直す';
   el.btnToggleWebGL.addEventListener('click', () => {
     const next = new URL(window.location.href);
     if (forceWebGL) next.searchParams.delete('forceWebGL');
@@ -716,11 +701,11 @@ function wireEvents() {
     if (!el.inputFile.files || el.inputFile.files.length === 0) return;
     try {
       const pkg = await intakeFromFileList(el.inputFile.files, 'picker', (m) =>
-        setStatus(el.intakeStatus, m, 'warn')
+        setStatus(el.intakeStatus, m, 'busy')
       );
       await handleIntakePackage(pkg);
     } catch (err) {
-      setStatus(el.intakeStatus, `入力エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.intakeStatus, `開けませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       el.inputFile.value = '';
     }
@@ -730,11 +715,11 @@ function wireEvents() {
     if (!el.inputFolder.files || el.inputFolder.files.length === 0) return;
     try {
       const pkg = await intakeFromFileList(el.inputFolder.files, 'folder-picker', (m) =>
-        setStatus(el.intakeStatus, m, 'warn')
+        setStatus(el.intakeStatus, m, 'busy')
       );
       await handleIntakePackage(pkg);
     } catch (err) {
-      setStatus(el.intakeStatus, `フォルダ読込エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.intakeStatus, `フォルダを開けませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       el.inputFolder.value = '';
     }
@@ -776,11 +761,11 @@ function wireEvents() {
         return;
       }
       const pkg = await intakeFromDataTransfer(e.dataTransfer, (m) =>
-        setStatus(el.intakeStatus, m, 'warn')
+        setStatus(el.intakeStatus, m, 'busy')
       );
       await handleIntakePackage(pkg);
     } catch (err) {
-      setStatus(el.intakeStatus, `ドロップ読込エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.intakeStatus, `開けませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     }
   });
 
@@ -789,11 +774,11 @@ function wireEvents() {
     btn.addEventListener('click', async () => {
       try {
         const pkg = await intakeFromSample(sampleId, (m) =>
-          setStatus(el.intakeStatus, m, 'warn')
+          setStatus(el.intakeStatus, m, 'busy')
         );
         await handleIntakePackage(pkg);
       } catch (err) {
-        setStatus(el.intakeStatus, `サンプル取得エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+        setStatus(el.intakeStatus, `サンプルを取得できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
       }
     });
   };
@@ -803,22 +788,10 @@ function wireEvents() {
   bindSampleBtn(el.btnSampleGltf, 'gltf_sample');
 
   // Comparison & playback controls
-  el.selectLayout.addEventListener('change', () => {
-    const mode = el.selectLayout.value;
-    el.stageGrid.dataset.layout = mode;
-    el.paneLeftWrap.hidden = mode === 'right';
-    el.paneRightWrap.hidden = mode === 'left';
-    comparison.setLayoutMode(mode);
-  });
+  el.selectLayout.addEventListener('change', () => applyLayout(el.selectLayout.value));
 
   el.chkLinkCam.addEventListener('change', () => {
     comparison.setCameraLinked(el.chkLinkCam.checked);
-  });
-
-  el.btnPlayPause.addEventListener('click', () => {
-    const next = !comparison.syncState.playing;
-    comparison.setPlaying(next);
-    el.btnPlayPause.textContent = next ? '一時停止' : '再生再開';
   });
 
   el.chkSway.addEventListener('change', () => {
@@ -827,18 +800,6 @@ function wireEvents() {
 
   el.btnImpulse.addEventListener('click', () => {
     comparison.triggerImpulse();
-  });
-
-  el.btnResetPhase.addEventListener('click', () => {
-    comparison.resetPlaybackPhase();
-  });
-
-  el.selectExpression.addEventListener('change', () => {
-    if (phase3) {
-      phase3.syncToolbarExpressionChange(el.selectExpression.value);
-    } else {
-      comparison.setExpressionPreview(el.selectExpression.value, 1.0);
-    }
   });
 
   el.btnResetCam.addEventListener('click', () => {
@@ -852,10 +813,10 @@ function wireEvents() {
     const res = await comparison.leftPane.setPmxPhysicsEnabled(enabled);
     if (res && res.error) {
       el.pmxPhysicsWarn.textContent =
-        `⚠ PMX 物理演算 ON の初期化に失敗したため OFF にフォールバックしました: ${res.error}`;
+        `物理演算を始められなかったので、切りました。${res.error}`;
     } else if (enabled) {
       el.pmxPhysicsWarn.textContent =
-        '⚠ 注意: PMX 物理演算（MMDPhysics / Ammo.js）を有効にしました。three-mmd 0.1.4 + WebGPU 環境では挙動が不安定・高負荷になる場合があります。通常の形状・色確認は既定 OFF を推奨します。';
+        '動作が重く、不安定になることがあります。';
     }
   });
 
@@ -874,11 +835,11 @@ async function bootstrap() {
     `three r${THREE.REVISION}`,
     String(THREE.REVISION) === '186' ? 'ok' : 'warn'
   );
-  setBadge(el.badgeWorker, 'Pyodide 314.0.8 (未起動・遅延読込)', '');
+  setBadge(el.badgeWorker, 'Pyodide 未起動', '');
 
   comparison = new ComparisonController({
     leftConfig: {
-      title: '変換前 (Before)',
+      title: '変換前',
       hostEl: el.leftCanvasHost,
       overlayEl: el.leftOverlay,
       stateBadgeEl: el.leftStateBadge,
@@ -887,7 +848,7 @@ async function bootstrap() {
       diagnosticsHudEl: el.leftDiagHud,
     },
     rightConfig: {
-      title: '変換後 (After)',
+      title: '変換後',
       hostEl: el.rightCanvasHost,
       overlayEl: el.rightOverlay,
       stateBadgeEl: el.rightStateBadge,
@@ -921,6 +882,7 @@ async function bootstrap() {
     getLastAfterModel: () => lastAfterModel,
     setLastAfterModel: async (afterObj) => {
       lastAfterModel = afterObj;
+      shell.setAfter(Boolean(afterObj));
       if (afterObj && afterObj.bytes && afterObj.kind === 'vrm') {
         const rightInfo = await comparison.rightPane.loadVrmBytes(
           afterObj.bytes,
@@ -932,9 +894,9 @@ async function bootstrap() {
         }
       } else if (afterObj) {
         comparison.rightPane.setMessageOnly(
-          `${afterObj.label || '変換後'} 生成済み`,
-          `${afterObj.name} (${afterObj.bytes?.byteLength ?? 0} bytes) — ZIP ダウンロードで出力ファイルとレポートを取得できます。`,
-          '変換完了 (JSON)'
+          '変換しました',
+          'glTF JSON は 3D 表示できません。ZIP で保存して確認してください。',
+          '表示なし'
         );
       }
       if (phase2) phase2.onAfterModelChanged();
@@ -967,7 +929,8 @@ async function bootstrap() {
       if (tabKey === 'springbone' && phase4) {
         phase4.onTabActivated();
       }
-      if (tabKey === 'display' && phase5) {
+      if (shell) shell.onTabSwitched(tabKey);
+      if (['display', 'export', 'lint'].includes(tabKey) && phase5) {
         phase5.onTabActivated();
       }
     },
@@ -1007,6 +970,7 @@ async function bootstrap() {
     getLastAfterModel: () => lastAfterModel,
     setLastAfterModel: async (afterObj) => {
       lastAfterModel = afterObj;
+      shell.setAfter(Boolean(afterObj));
       if (afterObj && afterObj.bytes && afterObj.kind === 'vrm') {
         const rightInfo = await comparison.rightPane.loadVrmBytes(
           afterObj.bytes,
@@ -1018,9 +982,9 @@ async function bootstrap() {
         }
       } else if (afterObj) {
         comparison.rightPane.setMessageOnly(
-          `${afterObj.label || '変換後'} 生成済み`,
-          `${afterObj.name} (${afterObj.bytes?.byteLength ?? 0} bytes) — ZIP ダウンロードで出力ファイルとレポートを取得できます。`,
-          '変換完了 (JSON)'
+          '変換しました',
+          'glTF JSON は 3D 表示できません。ZIP で保存して確認してください。',
+          '表示なし'
         );
       }
       if (phase2) phase2.onAfterModelChanged();
@@ -1056,7 +1020,9 @@ async function bootstrap() {
     getLastBatchResult: () => (phase2 ? phase2.getLastBatchResult() : null),
     ensureConvertedAfterModel: () => runConversion(),
   });
+  shell = initShell({ switchTab: phase2.switchTab, onLayoutChange: applyLayout });
   wireEvents();
+  shell.restore();
   updateConvertButtonState();
   renderConversionReport(el.reportContainer, null);
 }
@@ -1064,5 +1030,5 @@ async function bootstrap() {
 bootstrap().catch((err) => {
   const msg = err instanceof Error ? err.message : String(err);
   setBadge(el.badgeRenderer, '初期化エラー', 'err');
-  setStatus(el.intakeStatus, `アプリ初期化エラー: ${msg}`, 'err');
+  setStatus(el.intakeStatus, `画面を準備できませんでした。ページを読み込み直してください。${msg}`, 'err');
 });

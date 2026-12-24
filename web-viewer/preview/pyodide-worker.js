@@ -1186,7 +1186,8 @@ for p in (Path("/work/batch_in"), Path("/work/batch_out")):
         const pipeRep = JSON.parse(itemResult.pipelineReportJson);
         const verifyRep = itemResult.verifyReportJson ? JSON.parse(itemResult.verifyReportJson) : null;
 
-        if (pipeRep.status !== 'success') {
+        // The core says 'ok'; the overrides path in this file says 'success'.
+        if (pipeRep.status !== 'ok' && pipeRep.status !== 'success') {
           const fs = pipeRep.failed_stage || {};
           const errType = fs.error_type || 'PipelineStageFailed';
           const errMsg = `stage '${fs.stage || '?'}' (step ${fs.step ?? '?'}): ${fs.reason || 'failed'}`;
