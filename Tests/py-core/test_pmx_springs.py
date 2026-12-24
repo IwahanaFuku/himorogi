@@ -16,9 +16,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import convert_pmx as cp  # noqa: E402
 import pmx_fixture as fx  # noqa: E402
 import vrm_output_verify  # noqa: E402
+from pmx_springs import load_physics_rules  # noqa: E402
 
 U = cp.SCALE
 GRAVITY = 98 * U / 60
+RULES = load_physics_rules()
 
 
 class SpringTest(unittest.TestCase):
@@ -136,9 +138,40 @@ class SpringTest(unittest.TestCase):
         self.model.joint(*plates, (0.5, 11.5, -1.5))
         self.convert()
         a, b = (self.chain(n)["joints"][0] for n in ("前0", "横0"))
-        self.assertAlmostEqual(a["stiffness"], sum(apart) / 2, places=3)
+        self.assertAlmostEqual(a["stiffness"], RULES["sheet_stiffness"] * sum(apart) / 2, places=2)
         self.assertEqual((a["stiffness"], a["dragForce"]), (b["stiffness"], b["dragForce"]))
-        self.assertEqual(self.log["averaged_sideways"], [["前0", "横0"]])
+        self.assertEqual(self.log["sheets"], [[["前0", "横0"]]])
+
+    def test_a_ring_joined_in_one_row_is_one_sheet(self):
+        """Eight columns of three rows: rows match, and rows without joints belong to it too."""
+        firsts = []
+        for c in range(8):
+            angle = 2 * math.pi * c / 8
+            at = (math.sin(angle), 12, -math.cos(angle))
+            firsts.append(len(self.model.rigid_bodies))
+            self.strand(f"裾{c}_", at, 3, parent="下半身", degrees=((-5 - 5 * c, 5 + 5 * c),) * 3)
+        self.convert()
+        plain = [[j["stiffness"] for j in self.chain(f"裾{c}_0")["joints"][:-1]] for c in range(8)]
+        for a, b in zip(firsts, firsts[1:] + firsts[:1]):
+            self.model.joint(a, b, (0, 12, 0))
+        self.convert()
+        self.assertEqual([len(row) for row in self.log["sheets"][0]], [8, 8, 8])
+        self.assertEqual(self.log["harder_towards_tip"], [])
+        for row in range(3):
+            got = {self.chain(f"裾{c}_0")["joints"][row]["stiffness"] for c in range(8)}
+            self.assertEqual(len(got), 1)
+            self.assertAlmostEqual(got.pop(), RULES["sheet_stiffness"] * sum(p[row] for p in plain) / 8, places=2)
+
+    def test_only_a_long_chain_gets_harder_towards_its_tip(self):
+        for name, x, steps in (("短", 0, 3), ("長", 1, 7)):
+            self.strand(name, (x, 17.5, 1.5), steps, degrees=((-30, 30),) * 3)
+        self.convert()
+        self.assertEqual(self.log["harder_towards_tip"], ["長0"])
+        short, long = ([j["stiffness"] for j in self.chain(n)["joints"][:-1]] for n in ("短0", "長0"))
+        for got in short:
+            self.assertAlmostEqual(got, short[0], places=3)
+        for got, times in zip(long, (1, 1, 5, 9, 13, 17, 17)):
+            self.assertAlmostEqual(got / short[0], times, places=2)
 
     def test_weights_welded_to_a_plate_get_no_spring(self):
         cloth = self.strand("布", (0, 12, -1.5), 1, parent="下半身")

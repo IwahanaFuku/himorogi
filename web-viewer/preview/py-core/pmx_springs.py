@@ -82,7 +82,7 @@ class Springs:
         self._matrix, self._turn = matrix, turn
         self.left: Counter[str] = Counter()
         self.log: dict[str, Any] = {
-            "chains": 0, "joints": 0, "colliders": 0, "branches": [], "averaged_sideways": [],
+            "chains": 0, "joints": 0, "colliders": 0, "branches": [], "sheets": [], "harder_towards_tip": [],
             "welded": [], "without_weights": [], "on_humanoid_bone": [], "on_merged_bone": [],
             "constraint_replaced": [], "position_not_ported": [], "touching_at_rest": {}, "table": [],
         }
@@ -117,7 +117,7 @@ class Springs:
             if skeleton.constraints.pop(bone, None):
                 self.log["constraint_replaced"].append(bones[bone].name)
         self.chains = self._find_chains()
-        self._average_sideways()
+        self._finish_chains()
 
     # -- reading ----------------------------------------------------------
 
@@ -269,33 +269,57 @@ class Springs:
             "from_spring": pull,
         }
 
-    def _average_sideways(self) -> None:
-        self.tails = {}
-        for chain in self.chains:
+    def _finish_chains(self) -> None:
+        """Tail and values of every bone; what is joined sideways moves as one sheet.
+
+        VRM cannot tie a bone to its neighbour, and each tip meets the colliders alone.
+        A sheet therefore tears whenever its bones swing far, so its rows share one
+        stiffness and are held several times harder. A long chain on its own has no limit
+        that keeps it from curling up, so it gets harder towards its tip.
+        """
+        self.tails: dict[int, Vec] = {}
+        self.values: dict[int, dict[str, float]] = {}
+        chain_of = {}
+        for k, chain in enumerate(self.chains):
             for bone, below in zip(chain, chain[1:]):
                 self.tails[bone] = _add(self.skeleton.position[below], self.skeleton.position[bone], -1.0)
             self.tails[chain[-1]] = self._tail(chain[-1])
-        self.values = {bone: self._values(bone, tail) for bone, tail in self.tails.items()}
-        group = {bone: bone for bone in self.values}
+            for bone in chain:
+                self.values[bone] = self._values(bone, self.tails[bone])
+                chain_of[bone] = k
 
-        def root(bone: int) -> int:
-            while group[bone] != bone:
-                bone = group[bone]
-            return bone
+        group = list(range(len(self.chains)))
+
+        def root(k: int) -> int:
+            while group[k] != k:
+                k = group[k]
+            return k
 
         for a, b in self.sideways:
-            if a in group and b in group:
-                group[root(a)] = root(b)
-        members: dict[int, list[int]] = {}
-        for bone in group:
-            members.setdefault(root(bone), []).append(bone)
-        for bones in members.values():
-            if len(bones) > 1:
-                for key in ("stiffness", "dragForce"):
-                    mean = sum(self.values[b][key] for b in bones) / len(bones)
-                    for b in bones:
-                        self.values[b][key] = mean
-                self.log["averaged_sideways"].append([self.model.bones[b].name for b in bones])
+            if a in chain_of and b in chain_of:
+                group[root(chain_of[a])] = root(chain_of[b])
+        members: dict[int, list[list[int]]] = {}
+        for k, chain in enumerate(self.chains):
+            members.setdefault(root(k), []).append(chain)
+
+        names = self.model.bones
+        lone = self.rules["lone_chain"]
+        for chains in members.values():
+            if len(chains) > 1:
+                rows = [[c[depth] for c in chains if len(c) > depth] for depth in range(max(map(len, chains)))]
+                for row in rows:
+                    for key in ("stiffness", "dragForce"):
+                        mean = sum(self.values[bone][key] for bone in row) / len(row)
+                        for bone in row:
+                            self.values[bone][key] = mean
+                    for bone in row:
+                        self.values[bone]["stiffness"] *= self.rules["sheet_stiffness"]
+                self.log["sheets"].append([[names[bone].name for bone in row] for row in rows])
+            elif len(chains[0]) > lone["longest_free"]:
+                for depth, bone in enumerate(chains[0]):
+                    harder = 1.0 + lone["added_per_joint"] * max(0, depth - 1)
+                    self.values[bone]["stiffness"] *= min(lone["most"], harder)
+                self.log["harder_towards_tip"].append(names[chains[0][0]].name)
 
     # -- colliders --------------------------------------------------------
 
