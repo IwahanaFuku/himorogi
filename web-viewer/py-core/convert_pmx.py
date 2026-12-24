@@ -51,7 +51,8 @@ VRM_LICENSE_URL = "https://vrm.dev/licenses/1.0/"
 # MMD's default light colour (154/255); lit colour = ambient + diffuse * light.
 MMD_LIGHT = 154 / 255
 SAME_PLACE = 0.001  # metres
-AIM_LIMIT = math.cos(math.radians(10))
+# An aim axis must be X, Y or Z. A goal off that axis is approximated up to this angle.
+AIM_LIMIT = math.cos(math.radians(30))
 
 # Which terms name a change this conversion makes, and which words forbid it.
 _CHANGES = r"(?:改変|改造|変換|コンバート|VRM化|形式変更)"
