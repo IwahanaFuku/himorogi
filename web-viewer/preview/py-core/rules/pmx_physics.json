@@ -10,7 +10,9 @@
     {"spring_bone": "stiffness of a sheet", "from": "chains joined sideways", "rule": "each row (same place in its chain) gets the mean stiffness and dragForce, then sheet_stiffness times the stiffness; VRM has no sideways joints, so a sheet is kept whole by swinging less"},
     {"spring_bone": "stiffness of a lone chain", "from": "chains longer than longest_free joints that nothing joins sideways", "rule": "from the third joint on, 1 + added_per_joint x joints passed since the second, at most most times; keeps the end from curling into a loop"},
     {"spring_bone": "hitRadius", "from": "shape of the body", "rule": "sphere and capsule: radius; box: half size number plate_side (0 smallest, 1 middle); made smaller where the tip already touches a collider in the pose of the file"},
-    {"spring_bone": "colliders", "from": "bodies that follow a bone, collision groups and masks", "rule": "sphere and capsule as they are; a box becomes up to max_capsules_per_box capsules along its longest side"}
+    {"spring_bone": "colliders", "from": "bodies that follow a bone, collision groups and masks", "rule": "sphere and capsule as they are; a box becomes up to max_capsules_per_box capsules along its longest side"},
+    {"spring_bone": "colliders of the thighs towards a skirt", "from": "capsules on the upper legs, chains joined sideways", "rule": "radius x wider, set back so that the surface of the thigh stays where it is on the side of the chain; for chains in front also a row lying across the thigh from the middle of the lap outwards, at most lap_step radii apart; chains whose direction from the middle of the hips has a forward part of behind or less keep the plain capsule"},
+    {"spring_bone": "order of bones in a chain", "from": "joints between bones that share one parent", "rule": "a bone hangs from the joined neighbour whose body it starts beyond the middle of, within hanging_degrees of the direction of that body"}
   ],
   "half_range_degrees": [5.0, 75.0],
   "stiffness_range": [0.02, 4.0],
@@ -21,6 +23,8 @@
   "max_capsules_per_box": 4,
   "collider_scales": [1.0, 0.75, 0.5],
   "welded_degrees": 0.1,
+  "hanging_degrees": 45.0,
   "sheet_stiffness": 8.0,
+  "leg_cover": {"wider": 8.0, "lap_step": 0.6, "behind": -0.5},
   "lone_chain": {"longest_free": 3, "added_per_joint": 4.0, "most": 17.0}
 }

@@ -39,9 +39,11 @@ import json
 import math
 import re
 import sys
+import unicodedata
 from array import array
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -255,52 +257,177 @@ def load_name_rules(path: Path | str | None = None) -> dict[str, Any]:
         return json.load(fh)
 
 
+_GAPS = re.compile(r"[\s._-]+")
+_SIDED = (
+    re.compile(r"^(?:(左)|右)|(?:(左)|右)$"),
+    re.compile(r"^(?:(left)|right)|(?:(left)|right)$", re.IGNORECASE),
+    re.compile(r"^(?:(l)|r)[\s._-]+|[\s._-]+(?:(l)|r)$", re.IGNORECASE),
+    re.compile(r"(?<=[a-z0-9])(?:(L)|R)$"),
+)
+VMD_NAME_BYTES = 15
+
+
+def _core(name: str) -> str:
+    return _GAPS.sub("", _norm(name))
+
+
+def split_side(name: str, prefix: str) -> tuple[str, str]:
+    """Bone name -> ("left", "right" or "", name without side, gaps and rig prefix)."""
+    text = unicodedata.normalize("NFKC", name).strip()
+    text = re.sub(prefix, "", text, count=1, flags=re.IGNORECASE)
+    for pattern in _SIDED:
+        found = pattern.search(text)
+        if found:
+            return "left" if any(found.groups()) else "right", _core(text[: found.start()] + text[found.end() :])
+    return "", _core(text)
+
+
+def _cut_off(name: str) -> bool:
+    """Whether a name has the length that a 15-byte field of a VMD file leaves."""
+    try:
+        return len(name.encode("cp932")) in (VMD_NAME_BYTES - 1, VMD_NAME_BYTES)
+    except UnicodeEncodeError:
+        return False
+
+
+class _BoneNames:
+    """Finds bones by side and name: Japanese field, English field, then guesses."""
+
+    def __init__(self, bones: Sequence[px.PmxBone], rules: dict[str, Any]) -> None:
+        prefix = rules["rig_prefix"]
+        self.tables: list[dict[tuple[str, str], int]] = []
+        guesses: dict[tuple[str, str], int] = {}
+        slots: dict[str, set[str]] = {}  # every known name -> the joints it may stand for
+        rows = {**rules["humanoid"], **{f"thumb{i}{k}": [n] for rows in ("by_name", "by_position")
+                                        for i, row in enumerate(rules["thumb"][rows]) for k, n in enumerate(row)}}
+        for slot, names in rows.items():
+            for name in names:
+                slots.setdefault(_core(name), set()).add(slot)
+        for read in (lambda b: b.name, lambda b: b.name_en):
+            found: dict[tuple[str, str], tuple[int, int]] = {}
+            for i, bone in enumerate(bones):
+                name = read(bone)
+                side, core = split_side(name, prefix)
+                if not core:
+                    continue
+                # Of two names that differ only by gaps, the plain one is meant.
+                found[side, core] = min(found.get((side, core), (len(name), i)), (len(name), i))
+                if not side and core[0] in "lr" and core[1:] in slots:  # larm, rknee
+                    guesses.setdefault(("left" if core[0] == "l" else "right", core[1:]), i)
+                if side and len(core) > 2 and core not in slots and _cut_off(name):
+                    longer = [n for n in slots if n.startswith(core)]
+                    if len(longer) == 1:
+                        guesses.setdefault((side, longer[0]), i)
+            self.tables.append({key: i for key, (_, i) in found.items()})
+        self.tables.append(guesses)
+
+    def find(self, side: str, names: Sequence[str]):
+        """Every bone that one of the names fits, best first."""
+        for table in self.tables:
+            for name in names:
+                index = table.get((side, _core(name)))
+                if index is not None:
+                    yield index
+
+
+def _find_thumb(
+    find: Callable[[str], int | None], bones: Sequence[px.PmxBone], weighted: set[int], hand: int, finger: int | None,
+    rules: dict[str, Any],
+) -> list[int | None]:
+    """Metacarpal, proximal and distal bone of one thumb. See "thumb" in the name rules."""
+    for row in rules["by_name"]:
+        found = [find(name) for name in row]
+        if None not in found[:2]:
+            return found
+    for row in rules["by_position"]:
+        found = [find(name) for name in row]
+        if found[0] is None:
+            continue
+        if found[2] not in weighted:  # a third name is often only the tip
+            found[2] = None
+        wrist = bones[hand].position
+        size = math.dist(wrist, bones[finger].position) if finger is not None else 0.0
+        if math.dist(wrist, bones[found[0]].position) < rules["palm_share"] * size:
+            return found
+        return [None, *found[:2]]
+    return [None] * 3
+
+
 def map_humanoid(
     bones: Sequence[px.PmxBone], weighted: set[int], rules: dict[str, Any]
 ) -> dict[str, int]:
     """Find the VRM humanoid bones by name; raises when required bones are missing."""
-    by_name: dict[str, int] = {}
-    by_english: dict[str, int] = {}
-    for i, bone in enumerate(bones):
-        by_name.setdefault(_norm(bone.name), i)
-        by_english.setdefault(_norm(bone.name_en), i)
-    by_english.pop("", None)
-    by_name.pop("", None)
+    names = _BoneNames(bones, rules)
 
-    def candidates(vrm: str) -> tuple[str, list[str]]:
-        table, side = rules["humanoid"], ""
-        if vrm not in table:
-            side = "left" if vrm.startswith("left") else "right"
-        key = vrm[len(side):]
-        names = []
-        for pattern in table[key]:
-            mark = re.search(r"\{([JEP])\}", pattern)
-            marks = rules["sides"][side][mark[1]] if mark else [""]
-            names += [_norm(pattern.replace(mark[0], m) if mark else pattern) for m in marks]
-        return key, names
+    def split(vrm: str) -> tuple[str, str]:
+        side = "" if vrm in rules["humanoid"] else "left" if vrm.startswith("left") else "right"
+        return side, vrm[len(side):]
 
     human: dict[str, int] = {}
     for vrm in VRM_PARENT:
-        key, names = candidates(vrm)
-        for table in (by_name, by_english):
-            for name in names:
-                index = table.get(name)
-                if index is None or index in human.values():
-                    continue
-                if key in rules["only_if_weighted"] and index not in weighted:
-                    continue
+        side, key = split(vrm)
+        if key.startswith("Thumb"):
+            continue
+        for index in names.find(side, rules["humanoid"][key]):
+            if index not in human.values() and (key not in rules["only_if_weighted"] or index in weighted):
                 human[vrm] = index
-                break
-            if vrm in human:
                 break
         if vrm in human and vrm.endswith(NEEDS_PARENT) and VRM_PARENT[vrm] not in human:
             del human[vrm]
 
     missing = [name for name in REQUIRED if name not in human]
     if missing:
-        listed = "; ".join(f"{name} ({' / '.join(candidates(name)[1][:3])})" for name in missing)
-        raise PmxConversionError(f"required humanoid bones were not found: {listed}")
+        listed = []
+        for name in missing:
+            side, key = split(name)
+            listed.append(f"{ {'left': '左', 'right': '右'}.get(side, '')}{rules['humanoid'][key][0]}（{name}）")
+        raise PmxConversionError(
+            f"VRM に必要な骨が見つかりません：{'、'.join(listed)}。"
+            "人型でないモデルか、骨の名前が標準と違うモデルです。骨の名前を標準の名前に直すと変換できます。"
+        )
+
+    for side in ("left", "right"):
+        finger = human.get(side + "MiddleProximal", human.get(side + "IndexProximal"))
+        thumb = _find_thumb(lambda n: next(names.find(side, [n]), None), bones, weighted, human[side + "Hand"],
+                            finger, rules["thumb"])
+        for part, index in zip(("Metacarpal", "Proximal", "Distal"), thumb):
+            if index is None or index in human.values():
+                if part == "Metacarpal":  # added later, see _add_palm_joints
+                    continue
+                break
+            human[f"{side}Thumb{part}"] = index
+
+    # An optional bone above the bone that should carry it would turn the body inside out.
+    for vrm in [n for n in human if n not in REQUIRED]:
+        up = VRM_PARENT[vrm]
+        while up not in human:
+            up = VRM_PARENT[up]
+        index = bones[human[up]].parent
+        seen = set()
+        while index >= 0 and index not in seen and index != human[vrm]:
+            seen.add(index)
+            index = bones[index].parent
+        if index == human[vrm]:
+            for name in [n for n in human if n == vrm or (n.endswith(NEEDS_PARENT) and VRM_PARENT[n] == vrm)]:
+                del human[name]
     return human
+
+
+def _add_palm_joints(model: px.PmxModel, human: dict[str, int], rules: dict[str, Any]) -> list[str]:
+    """VRM allows thumbProximal only below thumbMetacarpal: add that joint where MMD has none."""
+    added = []
+    for side, mark in (("left", "左"), ("right", "右")):
+        first = human.get(side + "ThumbProximal")
+        if first is None or side + "ThumbMetacarpal" in human:
+            continue
+        bone, wrist = model.bones[first], model.bones[human[side + "Hand"]].position
+        # Halfway: 0.35 and 0.72 of the palm in the model behind palm_share.
+        middle = tuple((a + b) / 2 for a, b in zip(wrist, bone.position))
+        human[side + "ThumbMetacarpal"] = len(model.bones)
+        model.bones[first] = replace(bone, parent=len(model.bones))
+        model.bones.append(px.PmxBone(f"{mark}親指０", "", middle, bone.parent, bone.layer, 0))
+        added.append(f"{mark}親指０")
+    return added
 
 
 class _Skeleton:
@@ -960,8 +1087,10 @@ def convert_pmx(
     }
     rules = load_name_rules()
     human = map_humanoid(model.bones, weighted, rules)
+    added = _add_palm_joints(model, human, rules)
     skeleton = _Skeleton(model, human, rules)
-    report["skeleton"] = {"humanoid": {n: model.bones[i].name for n, i in human.items()}, **skeleton.log}
+    report["skeleton"] = {"humanoid": {n: model.bones[i].name for n, i in human.items()},
+                          "added_joints": added, **skeleton.log}
 
     positions, normals, turns = _bake_vertices(model, skeleton, report)
     springs = pmx_springs.Springs(model, skeleton, weighted, SCALE, _matrix, _turn)
