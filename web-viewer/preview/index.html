@@ -131,7 +131,16 @@
         <div class="panels">
         <div id="panel-pipeline" class="ops-panel active" role="tabpanel">
           <div id="gate-slot-panel"></div>
-          <p class="only-pmx note">PMX は表示と動きの確認だけできます。VRM への変換には対応していません。</p>
+          <div class="only-pmx stack">
+            <p class="note">PMX から VRM 1.0 への変換は試験中です。形、材質の基本の色、骨格、表情を移します。トゥーンと揺れものは、まだ移りません。</p>
+            <p class="note">VRM に書く利用条件は、元の規約の内容によらず、いちばん厳しい設定になります。使う前に元の規約を確かめてください。</p>
+            <div class="row">
+              <button id="btn-pmx-convert" type="button" class="primary">VRM に変換する（試験中）</button>
+              <button id="btn-pmx-save" type="button" disabled>VRM を保存</button>
+            </div>
+            <div id="pmx-convert-status" class="status-line" role="status"></div>
+            <pre id="pmx-convert-summary" class="note" style="white-space:pre-wrap" hidden></pre>
+          </div>
           <div class="not-pmx stack">
             <label class="field"><span>変換のしかた</span><select id="select-preset"></select></label>
             <p id="preset-desc" class="note"></p>

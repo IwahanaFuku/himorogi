@@ -48,6 +48,10 @@ const el = {
   btnSampleVrm1: document.getElementById('btn-sample-vrm1'),
   btnSampleVrm0: document.getElementById('btn-sample-vrm0'),
   btnSamplePmx: document.getElementById('btn-sample-pmx'),
+  btnPmxConvert: document.getElementById('btn-pmx-convert'),
+  btnPmxSave: document.getElementById('btn-pmx-save'),
+  pmxConvertStatus: document.getElementById('pmx-convert-status'),
+  pmxConvertSummary: document.getElementById('pmx-convert-summary'),
   btnSampleGltf: document.getElementById('btn-sample-gltf'),
   intakeStatus: document.getElementById('intake-status'),
   pmxCandidateRow: document.getElementById('pmx-candidate-row'),
@@ -98,6 +102,7 @@ let lastAfterModel = null;
 let lastPmxGate = null;
 let customDict = { text: null, name: null };
 let isConverting = false;
+let convertedPmx = null;
 let phase2 = null;
 let phase3 = null;
 let phase4 = null;
@@ -339,7 +344,8 @@ async function handlePmxIntake(pkg) {
     'busy'
   );
   comparison.leftPane.clear('利用規約を確認中');
-  comparison.rightPane.clear('PMX は変換できません');
+  comparison.rightPane.clear('変換前');
+  resetPmxConversion();
 
   // Show candidate picker if ZIP/folder contains multiple .pmx files
   if (pkg.pmxCandidates && pkg.pmxCandidates.length > 1) {
@@ -588,6 +594,79 @@ async function runConversion() {
 }
 
 // ============================================================================
+// PMX -> VRM 1.0 (experimental, preview page only)
+// ============================================================================
+function resetPmxConversion() {
+  convertedPmx = null;
+  el.btnPmxSave.disabled = true;
+  el.pmxConvertSummary.hidden = true;
+  setStatus(el.pmxConvertStatus, '');
+}
+
+function pmxSummaryText(report) {
+  const left = report.not_ported;
+  const otherMorphs = Object.values(left.morphs).reduce((n, names) => n + names.length, 0);
+  const lines = [
+    `骨格 ${Object.keys(report.skeleton.humanoid).length} 本、表情 ${report.morphs.ported} 個、画像 ${report.textures.embedded.length} 枚を移しました。`,
+    `まだ移していないもの：トゥーン ${left.toon.length}、スフィア ${left.sphere_textures.length}、輪郭線 ${left.outline_materials}、剛体 ${left.rigid_bodies}、ジョイント ${left.joints}、IK ${left.ik.length}、そのほかのモーフ ${otherMorphs}`,
+  ];
+  const bent = report.geometry.sdef_to_linear + report.geometry.qdef_to_linear;
+  if (bent > 0) lines.push(`関節の曲がり方が元と少し変わる頂点（SDEF、QDEF）：${bent}`);
+  for (const t of report.textures.missing) lines.push(`使えなかった画像：${t.path}`);
+  return lines.join('\n');
+}
+
+async function runPmxConversion() {
+  if (isConverting || activePackage?.kind !== 'pmx') return;
+  const pkg = activePackage;
+  isConverting = true;
+  resetPmxConversion();
+  el.btnPmxConvert.disabled = true;
+  setStatus(el.pmxConvertStatus, '変換しています', 'busy');
+  try {
+    const res = await callWorker('convert-pmx', {
+      pmxPath: pkg.primaryFile.path,
+      pmxBytes: pkg.primaryFile.bytes,
+      files: (pkg.files || [])
+        .filter((f) => f !== pkg.primaryFile)
+        .map((f) => ({ path: f.path, name: f.name, bytes: f.bytes })),
+      resourceBaseUrl: pkg.resourceBaseUrl || null,
+    });
+    if (activePackage !== pkg) return;
+    convertedPmx = { name: `${getBaseStem(pkg.primaryFile.name)}.vrm`, bytes: res.outputBytes };
+    el.pmxConvertSummary.textContent = pmxSummaryText(JSON.parse(res.reportJson));
+    el.pmxConvertSummary.hidden = false;
+    el.btnPmxSave.disabled = false;
+    shell.setAfter(true);
+    await comparison.rightPane.loadVrmBytes(res.outputBytes, convertedPmx.name, { frameCamera: false });
+    comparison.syncRightCameraToLeft();
+    if (phase3) await phase3.onModelsChanged({ paneSide: 'right' });
+    if (phase4) phase4.onModelsChanged({ paneSide: 'right' });
+    if (phase5) phase5.onModelsChanged({ paneSide: 'right' });
+    setStatus(el.pmxConvertStatus, '');
+  } catch (err) {
+    setStatus(
+      el.pmxConvertStatus,
+      `変換できませんでした。${err instanceof Error ? err.message : String(err)}`,
+      'err'
+    );
+  } finally {
+    isConverting = false;
+    el.btnPmxConvert.disabled = false;
+  }
+}
+
+function savePmxConversion() {
+  if (!convertedPmx) return;
+  const url = URL.createObjectURL(new Blob([convertedPmx.bytes], { type: 'model/gltf-binary' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = convertedPmx.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ============================================================================
 // ZIP Export (Converted VRM + Pipeline Report + Auto-Verify Report)
 // ============================================================================
 function downloadResultZip() {
@@ -785,6 +864,8 @@ function wireEvents() {
   bindSampleBtn(el.btnSampleVrm1, 'vrm1');
   bindSampleBtn(el.btnSampleVrm0, 'vrm0');
   bindSampleBtn(el.btnSamplePmx, 'pmx_gene');
+  el.btnPmxConvert.addEventListener('click', runPmxConversion);
+  el.btnPmxSave.addEventListener('click', savePmxConversion);
   bindSampleBtn(el.btnSampleGltf, 'gltf_sample');
 
   // Comparison & playback controls
