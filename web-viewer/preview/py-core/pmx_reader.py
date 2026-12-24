@@ -7,8 +7,7 @@ clockwise front faces. Soft bodies (2.1) are counted but not parsed.
 The header is parsed by ``pmx_terms_gate.parse_pmx_header`` so the terms check
 and the conversion can never disagree about the same file.
 
-Layout reference: "PMX (Polygon Model eXtended) 2.0, 2.1 File Format
-Specifications" (https://gist.github.com/felixjones/f8a06bd48f9da9a4539f).
+Layout reference: https://gist.github.com/felixjones/f8a06bd48f9da9a4539f
 """
 
 from __future__ import annotations

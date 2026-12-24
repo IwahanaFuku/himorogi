@@ -24,7 +24,10 @@ How MMD data maps to VRM
   aiming at another limb becomes an aim constraint.
 - SDEF and QDEF fall back to linear blending with the same bones and weights.
 
-VRM 1.0 specification: https://github.com/vrm-c/vrm-specification (CC BY 4.0).
+Materials: see ``pmx_materials``.
+
+Reference (read, not copied): the VRM 1.0 specification,
+https://github.com/vrm-c/vrm-specification
 """
 
 from __future__ import annotations
@@ -33,7 +36,6 @@ import json
 import math
 import re
 import sys
-import unicodedata
 from array import array
 from collections import Counter
 from collections.abc import Sequence
@@ -41,15 +43,14 @@ from pathlib import Path
 from typing import Any
 
 import convert_expressions
-import image_png
+import pmx_materials
 import pmx_reader as px
+from pmx_materials import find_texture, norm_name as _norm
 from pmx_terms_gate import PmxParseError, Verdict, evaluate_pmx_terms
 
 SCALE = 0.08
 RULES_PATH = Path(__file__).resolve().parent / "rules" / "pmx_names.json"
 VRM_LICENSE_URL = "https://vrm.dev/licenses/1.0/"
-# MMD's default light colour (154/255); lit colour = ambient + diffuse * light.
-MMD_LIGHT = 154 / 255
 SAME_PLACE = 0.001  # metres
 # An aim axis must be X, Y or Z. A goal off that axis is approximated up to this angle.
 AIM_LIMIT = math.cos(math.radians(30))
@@ -242,10 +243,6 @@ def _build_meta(model: px.PmxModel, path: Path, gate, author: str | None) -> dic
 # ---------------------------------------------------------------------------
 # Skeleton
 # ---------------------------------------------------------------------------
-
-
-def _norm(name: str) -> str:
-    return unicodedata.normalize("NFKC", name).strip().casefold()
 
 
 def load_name_rules(path: Path | str | None = None) -> dict[str, Any]:
@@ -801,175 +798,6 @@ def _collect_morphs(model: px.PmxModel, report: dict[str, Any]) -> list[tuple[st
 
 
 # ---------------------------------------------------------------------------
-# Materials
-# ---------------------------------------------------------------------------
-
-
-def _name_keys(name: str) -> set[str]:
-    """Spellings a file name may have after unpacking a Shift_JIS archive."""
-    keys = {_norm(name)}
-    for wrong in ("cp437", "cp850", "cp1252", "latin-1"):
-        try:
-            keys.add(_norm(name.encode(wrong).decode("cp932")))
-        except UnicodeError:
-            pass
-    try:
-        keys.add(_norm(name.encode("utf-8", "surrogateescape").decode("cp932")))
-    except UnicodeError:
-        pass
-    return keys
-
-
-def find_texture(folder: Path, reference: str) -> tuple[Path | None, str | None]:
-    """Find a texture inside the model folder. Returns (path, None) or (None, reason)."""
-    text = reference.strip().replace("\\", "/")
-    if not text or "\0" in text:
-        return None, "empty or invalid path"
-    parts: list[str] = []
-    if text.startswith("/") or re.match(r"[A-Za-z]:", text):
-        return None, "path points outside the model folder"
-    for part in text.split("/"):
-        if part in ("", "."):
-            continue
-        if part == "..":
-            if not parts:
-                return None, "path points outside the model folder"
-            parts.pop()
-        else:
-            parts.append(part)
-    current = folder
-    for part in parts:
-        try:
-            entries = list(current.iterdir())
-        except OSError:
-            return None, "file not found"
-        key = _norm(part)
-        match = (
-            [e for e in entries if e.name == part]
-            or [e for e in entries if _norm(e.name) == key]
-            or [e for e in entries if key in _name_keys(e.name)]
-        )
-        if not match:
-            return None, "file not found"
-        current = min(match)
-    if not current.is_file():
-        return None, "not a file"
-    if folder.resolve() not in current.resolve().parents:  # a link to somewhere else
-        return None, "path points outside the model folder"
-    return current, None
-
-
-class _Textures:
-    """Embeds each used texture once."""
-
-    def __init__(self, folder: Path, names: list[str], buffer: _Buffer, report: dict[str, Any]) -> None:
-        self.folder, self.names, self.buffer = folder, names, buffer
-        self.images: list[dict[str, Any]] = []
-        self.known: dict[int, tuple[int | None, Any]] = {}
-        self.by_path: dict[Path, tuple[int | None, Any]] = {}
-        self.log = report["textures"] = {"embedded": [], "converted_to_png": [], "missing": []}
-
-    def get(self, index: int) -> tuple[int | None, Any]:
-        """Return (glTF texture index, alpha). Alpha is rows, None (opaque) or "unknown"."""
-        if index < 0:
-            return None, None
-        if index not in self.known:
-            self.known[index] = self._load(self.names[index])
-        return self.known[index]
-
-    def _load(self, name: str) -> tuple[int | None, Any]:
-        path, reason = find_texture(self.folder, name)
-        if path is None:
-            self.log["missing"].append({"path": name, "reason": reason})
-            return None, None
-        if path in self.by_path:
-            return self.by_path[path]
-        data = path.read_bytes()
-        kind = image_png.sniff(data, path.name)
-        try:
-            if kind not in ("png", "jpeg"):
-                data = image_png.to_png(data, kind)
-                self.log["converted_to_png"].append({"path": name, "from": kind})
-                kind = "png"
-        except image_png.ImageError as exc:
-            self.log["missing"].append({"path": name, "reason": str(exc)})
-            self.by_path[path] = (None, None)
-            return None, None
-        alpha = None
-        if kind == "png":
-            try:
-                alpha = image_png.png_alpha(data)
-            except image_png.ImageError as exc:
-                alpha = "unknown"
-                self.log.setdefault("alpha_not_read", []).append({"path": name, "reason": str(exc)})
-        self.images.append(
-            {"name": path.stem, "mimeType": f"image/{kind}", "bufferView": self.buffer.view(data)}
-        )
-        self.log["embedded"].append(name)
-        self.by_path[path] = (len(self.images) - 1, alpha)
-        return self.by_path[path]
-
-
-def _alpha_mode(alpha, uvs, triangles: list[int]) -> str:
-    """Choose the glTF alpha mode from the texels a material really uses.
-
-    MMD blends everything in material order. glTF viewers sort blended surfaces
-    and drop their depth, so blending is used only where half-transparent texels
-    are visible; a plain cut-out becomes MASK.
-    """
-    if alpha is None:
-        return "OPAQUE"
-    if alpha == "unknown":
-        return "BLEND"
-    width, height, rows = alpha
-    seen = [0, 0, 0]  # clear, half, solid
-    for k in range(0, len(triangles), 3):
-        (ax, ay), (bx, by), (cx, cy) = (uvs[i] for i in triangles[k : k + 3])
-        area = abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) * width * height / 2
-        steps = min(12, 2 + int(math.sqrt(area) / 6))
-        for i in range(steps + 1):
-            for j in range(steps + 1 - i):
-                u = ax + ((bx - ax) * i + (cx - ax) * j) / steps
-                v = ay + ((by - ay) * i + (cy - ay) * j) / steps
-                value = rows[int((v % 1.0) * height) % height][int((u % 1.0) * width) % width]
-                seen[0 if value < 16 else 1 if value < 240 else 2] += 1
-    total = sum(seen) or 1
-    if seen[0] + seen[1] < 0.001 * total:
-        return "OPAQUE"
-    return "MASK" if seen[1] < 0.1 * total and seen[1] < seen[0] else "BLEND"
-
-
-def _linear(value: float) -> float:
-    value = min(1.0, max(0.0, value))
-    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-
-
-def _build_material(
-    material: px.PmxMaterial, index: int, textures: _Textures, uvs, triangles: list[int]
-) -> dict[str, Any]:
-    texture, alpha = textures.get(material.texture)
-    lit = [_linear(a + d * MMD_LIGHT) for a, d in zip(material.ambient, material.diffuse)]
-    opacity = min(1.0, max(0.0, material.diffuse[3]))
-    pbr: dict[str, Any] = {
-        "baseColorFactor": [round(v, 6) for v in lit] + [round(opacity, 6)],
-        "metallicFactor": 0.0,
-        "roughnessFactor": 1.0,
-    }
-    if texture is not None:
-        pbr["baseColorTexture"] = {"index": texture}
-    out: dict[str, Any] = {
-        "name": material.name or material.name_en or f"material_{index}",
-        "pbrMetallicRoughness": pbr,
-    }
-    mode = "BLEND" if opacity < 1.0 else _alpha_mode(alpha, uvs, triangles)
-    if mode != "OPAQUE":
-        out["alphaMode"] = mode
-    if material.flags & px.MATERIAL_DOUBLE_SIDED:
-        out["doubleSided"] = True
-    return out
-
-
-# ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
 
@@ -1031,17 +859,6 @@ def _build_nodes(skeleton: _Skeleton, used: set[int]):
 def _count_not_ported(model: px.PmxModel, pruned: list[str]) -> dict[str, Any]:
     materials, bones = model.materials, model.bones
     return {
-        "sphere_textures": [
-            {"material": m.name, "texture": model.textures[m.sphere_texture], "mode": m.sphere_mode}
-            for m in materials
-            if m.sphere_texture >= 0 and m.sphere_mode
-        ],
-        "toon": [
-            {"material": m.name, "toon": f"toon{m.toon + 1:02d}" if m.shared_toon else model.textures[m.toon]}
-            for m in materials
-            if m.shared_toon or m.toon >= 0
-        ],
-        "outline_materials": sum(1 for m in materials if m.flags & px.MATERIAL_EDGE),
         "specular_materials": sum(1 for m in materials if any(m.specular)),
         "vertex_color_materials": sum(1 for m in materials if m.flags & px.MATERIAL_VERTEX_COLOR),
         "point_or_line_materials": sum(
@@ -1118,12 +935,13 @@ def convert_pmx(
     morphs = _collect_morphs(model, report)
 
     buffer = _Buffer()
-    textures = _Textures(path.parent, model.textures, buffer, report)
+    textures = pmx_materials.Textures(path.parent, model.textures, buffer, report)
+    builder = pmx_materials.MaterialBuilder(model, textures, report)
+    report["not_ported"].update(builder.left)
     joints = sorted(node_of.values())
     joint_of = {bone: joints.index(node) for bone, node in node_of.items()}
     moving = {v for _, offsets in morphs for v in offsets}
 
-    materials: list[dict[str, Any]] = []
     meshes = {True: [], False: []}  # with and without morphs: only the first pays for them
     places: dict[int, list[tuple[int, int]]] = {}  # vertex -> (primitive, position in it)
     sizes = []
@@ -1132,7 +950,7 @@ def convert_pmx(
     for index, material in enumerate(model.materials):
         triangles = list(model.indices[start : start + material.index_count])
         start += material.index_count
-        materials.append(_build_material(material, index, textures, model.uvs, triangles))
+        builder.add(material, triangles)
         if not triangles:
             continue
         order = list(dict.fromkeys(triangles))
@@ -1168,6 +986,8 @@ def convert_pmx(
             sizes.append(len(order))
         meshes[morphing].append(primitive)
 
+    builder.finish()
+
     kept_names, unused = [], 0
     for name, offsets in morphs:
         per_primitive: list[list[tuple[int, Vec]]] = [[] for _ in sizes]
@@ -1193,12 +1013,12 @@ def convert_pmx(
         bind.extend((1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1))
     gltf: dict[str, Any] = {
         "asset": {"version": "2.0", "generator": "Himorogi PMX to VRM (experimental)"},
-        "extensionsUsed": ["VRMC_vrm"],
+        "extensionsUsed": ["VRMC_vrm", "VRMC_materials_mtoon"],
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": nodes,
         "meshes": [],
-        "materials": materials,
+        "materials": builder.materials,
         "skins": [
             {"joints": joints, "skeleton": 0, "inverseBindMatrices": buffer.add(bind, "MAT4", 5126)}
         ],
@@ -1215,7 +1035,11 @@ def convert_pmx(
     if textures.images:
         gltf["images"] = textures.images
         gltf["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
-        gltf["textures"] = [{"source": i, "sampler": 0} for i in range(len(textures.images))]
+        if textures.clamped:
+            gltf["samplers"].append({"magFilter": 9729, "minFilter": 9729, "wrapS": 33071, "wrapT": 33071})
+        gltf["textures"] = [
+            {"source": i, "sampler": int(i in textures.clamped)} for i in range(len(textures.images))
+        ]
     if any("extensions" in node for node in nodes):
         gltf["extensionsUsed"].append("VRMC_node_constraint")
     gltf["extensions"] = {
@@ -1233,7 +1057,7 @@ def convert_pmx(
         _add_standard_presets(gltf, kept_names, face, rules, report)
         gltf, report["expressions"] = convert_expressions.map_expressions(gltf)
         _add_custom_expressions(gltf, kept_names, face, report)
-    report["alpha_modes"] = {m["name"]: m.get("alphaMode", "OPAQUE") for m in materials}
+    report["alpha_modes"] = {m["name"]: m.get("alphaMode", "OPAQUE") for m in builder.materials}
     return gltf, bytes(buffer.data), report
 
 
@@ -1274,6 +1098,7 @@ def _add_custom_expressions(
 def format_summary(report: dict[str, Any]) -> str:
     """Short text for the command line."""
     source, geometry, left = report["source"], report["geometry"], report["not_ported"]
+    look = report["materials"]
     lines = [
         f"PMX {source['pmx_version']} {source['file']}: {source['vertices']} vertices, "
         f"{source['triangles']} triangles, {source['materials']} materials, {source['bones']} bones",
@@ -1282,8 +1107,9 @@ def format_summary(report: dict[str, Any]) -> str:
         f"SDEF / QDEF changed to linear blending: {geometry['sdef_to_linear']} / {geometry['qdef_to_linear']}",
         f"Textures embedded: {len(report['textures']['embedded'])}, "
         f"not found or not readable: {len(report['textures']['missing'])}",
-        f"Not ported yet: toon {len(left['toon'])}, sphere {len(left['sphere_textures'])}, "
-        f"outline {left['outline_materials']}, rigid bodies {left['rigid_bodies']}, "
+        f"MToon: toon {len(look['toon'])}, added sphere {len(look['sphere_added'])}, outline {len(look['outline'])}",
+        f"Not ported: toon {len(left['toon'])}, multiplied sphere or sub-texture {len(left['sphere_textures'])}, "
+        f"highlights {left['specular_materials']}, rigid bodies {left['rigid_bodies']}, "
         f"joints {left['joints']}, IK {len(left['ik'])}, "
         f"other morphs {sum(map(len, left['morphs'].values()))}",
     ]

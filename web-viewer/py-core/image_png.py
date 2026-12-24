@@ -44,10 +44,10 @@ def to_png(data: bytes, kind: str) -> bytes:
         width, height, channels, rows = decode(data)
     except (struct.error, IndexError) as exc:
         raise ImageError(f"damaged {kind} image: {exc}") from exc
-    return _write_png(width, height, channels, rows)
+    return write_png(width, height, channels, rows)
 
 
-def _write_png(width: int, height: int, channels: int, rows: list[bytes]) -> bytes:
+def write_png(width: int, height: int, channels: int, rows: list[bytes]) -> bytes:
     def chunk(tag: bytes, body: bytes) -> bytes:
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
 
@@ -298,16 +298,12 @@ def _tga_pixels(rows: list[bytes], bits: int) -> tuple[int, list[bytes]]:
     raise ImageError(f"unsupported tga bit depth {bits}")
 
 
-def png_alpha(data: bytes) -> tuple[int, int, list[bytes]] | None:
-    """Return (width, height, alpha rows), or None if every pixel is opaque.
-
-    PNG filters work on each byte lane independently, so only the alpha lane is
-    decoded. Raises ``ImageError`` for layouts it cannot read (interlaced
-    images, colour-key transparency, damaged data).
-    """
+def _png_parts(data: bytes):
+    """Return (width, height, depth, colour type, interlace, tRNS, PLTE, compressed data)."""
     width = height = 0
     depth = color = interlace = 0
     transparency = None
+    palette = b""
     idat = []
     pos = 8
     while pos + 8 <= len(data):
@@ -321,6 +317,8 @@ def png_alpha(data: bytes) -> tuple[int, int, list[bytes]] | None:
                 raise ImageError("png header is damaged")
             width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", body)
             _check_size(width, height)
+        elif tag == b"PLTE":
+            palette = body
         elif tag == b"tRNS":
             transparency = body
         elif tag == b"IDAT":
@@ -329,6 +327,17 @@ def png_alpha(data: bytes) -> tuple[int, int, list[bytes]] | None:
             break
     if not width or not idat:
         raise ImageError("png file has no image data")
+    return width, height, depth, color, interlace, transparency, palette, b"".join(idat)
+
+
+def png_alpha(data: bytes) -> tuple[int, int, list[bytes]] | None:
+    """Return (width, height, alpha rows), or None if every pixel is opaque.
+
+    PNG filters work on each byte lane independently, so only the alpha lane is
+    decoded. Raises ``ImageError`` for layouts it cannot read (interlaced
+    images, colour-key transparency, damaged data).
+    """
+    width, height, depth, color, interlace, transparency, _, idat = _png_parts(data)
     if color not in (4, 6):
         if transparency is None or (color == 3 and min(transparency, default=255) == 255):
             return None
@@ -342,7 +351,7 @@ def png_alpha(data: bytes) -> tuple[int, int, list[bytes]] | None:
     first = 0 if color == 3 else step - depth // 8  # high byte of the alpha sample
     stride = (width * lanes * depth + 7) // 8
     try:
-        raw = zlib.decompress(b"".join(idat))
+        raw = zlib.decompress(idat)
     except zlib.error as exc:
         raise ImageError(f"png data is damaged: {exc}") from exc
     if len(raw) < (stride + 1) * height:
@@ -360,6 +369,43 @@ def png_alpha(data: bytes) -> tuple[int, int, list[bytes]] | None:
     if all(row.count(255) == len(row) for row in rows):
         return None
     return width, height, rows
+
+
+def read_rgb(data: bytes, kind: str) -> list[bytes]:
+    """Decode a small PNG, BMP or TGA image to rows of 8-bit RGB. Alpha is ignored."""
+    if kind != "png":
+        data = to_png(data, kind)
+    width, height, depth, color, interlace, _, palette, packed = _png_parts(data)
+    lanes = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
+    if lanes is None or interlace:
+        raise ImageError("png layout is not supported here")
+    stride = (width * lanes * depth + 7) // 8
+    step = max(1, lanes * depth // 8)
+    try:
+        raw = zlib.decompress(packed)
+    except zlib.error as exc:
+        raise ImageError(f"png data is damaged: {exc}") from exc
+    if len(raw) < (stride + 1) * height:
+        raise ImageError("png image data ends early")
+    table = [palette[i : i + 3] for i in range(0, len(palette) - 2, 3)]
+    rows = []
+    prev = [bytes(len(range(k, stride, step))) for k in range(step)]
+    for y in range(height):
+        start = y * (stride + 1)
+        line = raw[start + 1 : start + 1 + stride]
+        prev = [_unfilter(raw[start], line[k::step], prev[k]) for k in range(step)]
+        if color in (2, 6):
+            picked = prev[:3] if depth == 8 else prev[0:6:2]
+        else:
+            lane = prev[0] if depth >= 8 else _unpack_indices(prev[0], depth, width)
+            if color == 3:
+                rows.append(_look_up(lane, table))
+                continue
+            if depth < 8:
+                lane = bytes([v * 255 // ((1 << depth) - 1) for v in lane])
+            picked = [lane] * 3
+        rows.append(bytes([c for pixel in zip(*picked) for c in pixel]))
+    return rows
 
 
 def _unfilter(kind: int, row: bytes, prev: bytes) -> bytes:

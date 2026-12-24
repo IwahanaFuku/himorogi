@@ -438,7 +438,7 @@ class ConvertTest(unittest.TestCase):
     def test_what_is_left_out_is_counted(self):
         self.convert()
         left = self.report["not_ported"]
-        self.assertEqual((left["rigid_bodies"], left["joints"], left["outline_materials"], len(left["toon"])), (2, 1, 3, 3))
+        self.assertEqual((left["rigid_bodies"], left["joints"], left["toon"]), (2, 1, []))
         self.assertEqual(left["ik"], ["左足ＩＫ", "右足ＩＫ"])
 
     def test_command_line(self):
@@ -461,7 +461,7 @@ class ConvertTest(unittest.TestCase):
     def test_both_copies_of_the_core_match(self):
         preview = REPO / "web-viewer" / "preview" / "py-core"
         for name in ("pmx_terms_gate.py", "pmx_reader.py", "image_png.py", "convert_pmx.py", "himorogi_cli.py",
-                     "rules/pmx_names.json"):
+                     "pmx_materials.py", "rules/pmx_names.json", "rules/pmx_materials.json"):
             self.assertEqual((CORE / name).read_bytes(), (preview / name).read_bytes(), name)
 
 

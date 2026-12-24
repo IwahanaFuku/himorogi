@@ -84,6 +84,7 @@ class PmxModel:
         self.materials = []  # dicts with faces
         self.textures = []
         self.morphs = []  # (name, kind, offsets)
+        self.edge_scales = {}  # vertex -> edge width scale, when not 1
         self.rigid_bodies = 0
 
     def bone(self, name):
@@ -129,6 +130,23 @@ class PmxModel:
         faces += [top, top + 1, top + 2, top, top + 2, top + 3]
         return faces
 
+    def ball(self, centre, radius, bone, steps=16):
+        """Smooth sphere bound to one bone. Returns its faces."""
+        first = len(self.vertices)
+        for i in range(steps + 1):
+            for j in range(2 * steps + 1):
+                a, b = math.pi * i / steps, math.pi * j / steps
+                n = (math.sin(a) * math.sin(b), math.cos(a), -math.sin(a) * math.cos(b))
+                point = [c + radius * k for c, k in zip(centre, n)]
+                self.vertices.append((point, n, (j / steps / 2, i / steps), 0, [self.bone(bone)], [1.0]))
+        faces = []
+        for i in range(steps):
+            for j in range(2 * steps):
+                a = first + i * (2 * steps + 1) + j
+                b = a + 2 * steps + 1
+                faces += [a, a + 1, b, a + 1, b + 1, b]
+        return faces
+
     def text(self, value):
         raw = value.encode("utf-16-le" if self.encoding == 0 else "utf-8")
         return struct.pack("<i", len(raw)) + raw
@@ -141,7 +159,7 @@ class PmxModel:
         out += [self.text(t) for t in (self.name, "test model", self.comment, "")]
 
         out.append(struct.pack("<i", len(self.vertices)))
-        for point, normal, uv, kind, bones, weights in self.vertices:
+        for number, (point, normal, uv, kind, bones, weights) in enumerate(self.vertices):
             out.append(struct.pack("<8fB", *point, *normal, *uv, kind))
             count = {0: 1, 1: 2, 2: 4, 3: 2, 4: 4}[kind]
             bones = (list(bones) + [-1] * 4)[:count]
@@ -152,7 +170,7 @@ class PmxModel:
                 out.append(struct.pack("<9f", *point, *point, *point))
             if kind in (2, 4):
                 out.append(struct.pack("<4f", *(list(weights) + [0.0] * 4)[:4]))
-            out.append(struct.pack("<f", 1.0))
+            out.append(struct.pack("<f", self.edge_scales.get(number, 1.0)))
 
         faces = [i for m in self.materials for i in m["faces"]]
         out.append(struct.pack(f"<i{len(faces)}{unsigned}", len(faces), *faces))
@@ -162,9 +180,11 @@ class PmxModel:
         out.append(struct.pack("<i", len(self.materials)))
         for m in self.materials:
             out += [self.text(m["name"]), self.text("")]
-            out.append(struct.pack("<4f3ff3f", *m.get("diffuse", (0.6, 0.5, 0.4, 1)), 0, 0, 0, 5, *m.get("ambient", (0.4, 0.3, 0.2))))
-            out.append(struct.pack("<B4ff", m.get("flags", 0x10), 0, 0, 0, 1, 1))
-            out.append(struct.pack(f"<2{signed}BBB", m.get("texture", -1), m.get("sphere", -1), 1, 1, 2))
+            out.append(struct.pack("<4f3ff3f", *m.get("diffuse", (0.6, 0.5, 0.4, 1)), *m.get("specular", (0, 0, 0)), 5, *m.get("ambient", (0.4, 0.3, 0.2))))
+            out.append(struct.pack("<B4ff", m.get("flags", 0x10), *m.get("edge", (0, 0, 0, 1)), m.get("edge_size", 1)))
+            shared, toon = m.get("toon", (True, 2))
+            out.append(struct.pack(f"<2{signed}BB", m.get("texture", -1), m.get("sphere", -1), m.get("sphere_mode", 0), shared))
+            out.append(struct.pack("<B" if shared else f"<{signed}", toon))
             out += [self.text("memo"), struct.pack("<i", len(m["faces"]))]
 
         out.append(struct.pack("<i", len(self.bones)))

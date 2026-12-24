@@ -608,7 +608,7 @@ function pmxSummaryText(report) {
   const otherMorphs = Object.values(left.morphs).reduce((n, names) => n + names.length, 0);
   const lines = [
     `骨格 ${Object.keys(report.skeleton.humanoid).length} 本、表情 ${report.morphs.ported} 個、画像 ${report.textures.embedded.length} 枚を移しました。`,
-    `まだ移していないもの：トゥーン ${left.toon.length}、スフィア ${left.sphere_textures.length}、輪郭線 ${left.outline_materials}、剛体 ${left.rigid_bodies}、ジョイント ${left.joints}、IK ${left.ik.length}、そのほかのモーフ ${otherMorphs}`,
+    `まだ移していないもの：読めないトゥーン ${left.toon.length}、乗算などのスフィア ${left.sphere_textures.length}、剛体 ${left.rigid_bodies}、ジョイント ${left.joints}、IK ${left.ik.length}、そのほかのモーフ ${otherMorphs}`,
   ];
   const bent = report.geometry.sdef_to_linear + report.geometry.qdef_to_linear;
   if (bent > 0) lines.push(`関節の曲がり方が元と少し変わる頂点（SDEF、QDEF）：${bent}`);
