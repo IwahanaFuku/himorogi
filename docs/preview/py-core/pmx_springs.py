@@ -12,6 +12,10 @@ intent, not of the simulation. The numbers and the rules behind them are in
   does. Mode 1 can also carry the bone away; that part is lost.
 - A fork continues along its longest branch; every other branch starts a chain
   of its own, because a node may belong to one chain only.
+- Some skirts hang every bone from one parent and keep the order from top to hem in
+  the joints alone. That order becomes the hierarchy first; the pose and the weights stay.
+- The legs get wider colliders towards a skirt, because only the tips of its chains
+  collide and a raised thigh would pass between them. See ``_leg_covers``.
 - Sideways links (skirts, cloaks) have no counterpart. The bones they connect get
   the same averaged values, so that neighbours swing alike.
 - A body that its joints cannot turn (a weight welded to a cloth plate) moves
@@ -38,6 +42,7 @@ import pmx_reader as px
 RULES_PATH = Path(__file__).resolve().parent / "rules" / "pmx_physics.json"
 SPHERE, BOX, CAPSULE = 0, 1, 2
 SAME_PLACE = 0.001  # metres
+PLAIN, LAP = -1, -2  # kinds of collider; a number from 0 is a cover for that chain alone
 FREE = (-math.pi, math.pi)
 
 Vec = tuple[float, float, float]
@@ -82,11 +87,13 @@ class Springs:
         self._matrix, self._turn = matrix, turn
         self.left: Counter[str] = Counter()
         self.log: dict[str, Any] = {
-            "chains": 0, "joints": 0, "colliders": 0, "branches": [], "sheets": [], "harder_towards_tip": [],
+            "chains": 0, "joints": 0, "colliders": 0, "parents_from_joints": {},
+            "leg_covers": [], "branches": [], "sheets": [], "harder_towards_tip": [],
             "welded": [], "without_weights": [], "on_humanoid_bone": [], "on_merged_bone": [],
             "constraint_replaced": [], "position_not_ported": [], "touching_at_rest": {}, "table": [],
         }
         bones, bodies = model.bones, model.rigid_bodies
+        self._hang_from_joints()
         carrying = {skeleton.weight_target(b) for b in weighted}
         for bone in list(carrying):
             carrying.update(skeleton.ancestors(bone))
@@ -120,6 +127,54 @@ class Springs:
         self._finish_chains()
 
     # -- reading ----------------------------------------------------------
+
+    def _hang_from_joints(self) -> None:
+        """Give swinging bones that share one parent the order that their joints describe.
+
+        Of two joined neighbours, B hangs from A when B starts beyond the middle of the
+        body of A, in the direction in which that body hangs from its bone. Plates that
+        are joined side by side start next to each other, so they stay neighbours.
+        """
+        model, skeleton, k = self.model, self.skeleton, self.scale
+        parent, rest = skeleton.parent, skeleton.rest
+        body_of: dict[int, int] = {}
+        for index, body in enumerate(model.rigid_bodies):
+            bone = body.bone
+            if body.mode == 0 or bone < 0 or bone in body_of or parent[bone] < 0:
+                continue
+            if bone in skeleton.vrm_name or bone in skeleton.merged or bone in skeleton.above_hips:
+                continue
+            body_of[bone] = index
+        links: dict[int, set[int]] = {}
+        for joint in model.joints:
+            if joint.body_a < 0 or joint.body_b < 0:
+                continue
+            a, b = (model.rigid_bodies[i].bone for i in (joint.body_a, joint.body_b))
+            if a != b and body_of.get(a) == joint.body_a and body_of.get(b) == joint.body_b and (
+                parent[a] == parent[b] and skeleton.world_rotation[a] == skeleton.world_rotation[b]
+            ):
+                links.setdefault(a, set()).add(b)
+                links.setdefault(b, set()).add(a)
+
+        hang: dict[int, Vec] = {}
+        for bone in links:
+            x, y, z = model.rigid_bodies[body_of[bone]].position
+            hang[bone] = _add((x * k, y * k, -z * k), rest[bone], -1.0)
+        steepest = math.cos(math.radians(self.rules["hanging_degrees"]))
+        above = {}
+        for bone in links:
+            best = steepest
+            for up in sorted(links[bone]):
+                step, reach = _add(rest[bone], rest[up], -1.0), math.hypot(*hang[up])
+                if min(reach, math.hypot(*step)) <= SAME_PLACE:
+                    continue
+                forward = _dot(step, hang[up]) / reach
+                if forward > reach and forward / math.hypot(*step) > best:
+                    above[bone], best = up, forward / math.hypot(*step)
+        for bone, up in above.items():
+            if bone not in skeleton.ancestors(up):  # never close a loop
+                parent[bone] = up
+                self.log["parents_from_joints"][model.bones[bone].name] = model.bones[up].name
 
     def _read_joints(self) -> None:
         """Limits and springs that hold each bone to a bone above it; sideways links."""
@@ -302,6 +357,7 @@ class Springs:
         for k, chain in enumerate(self.chains):
             members.setdefault(root(k), []).append(chain)
 
+        self.in_sheet = {b for chains in members.values() if len(chains) > 1 for c in chains for b in c}
         names = self.model.bones
         lone = self.rules["lone_chain"]
         for chains in members.values():
@@ -357,6 +413,49 @@ class Springs:
                      body.size[0] * k)]
         return [(place(body.position), None, body.size[0] * k)]
 
+    def _leg_covers(
+        self, chain: list[int], tips: list[Vec], index: int, number: int, start: Vec, end: Vec | None, size: float,
+    ) -> list[tuple[int, list[tuple[float, list[tuple[Vec, Vec, float]]]]]]:
+        """Wider capsules that stand in for a thigh towards one chain of a skirt.
+
+        A spring bone collides with its tips only, so a thigh that rises between two
+        chains, or between two tips, goes through the cloth. A cover is several times as
+        wide as the thigh but set back, so that it touches the surface of the thigh where
+        the chain hangs and reaches no further out. Two kinds: LAP, a row of capsules lying
+        across the thigh, from the middle of the lap outwards, for chains in front; and one
+        along the thigh, facing the chain.
+        Chains behind keep the thigh as it is. Every kind comes in the sizes of
+        collider_scales, largest first.
+        """
+        skeleton, rules, bone = self.skeleton, self.rules["leg_cover"], self.model.rigid_bodies[index].bone
+        limb = skeleton.human_above(skeleton.weight_target(bone)) if bone >= 0 else -1
+        if end is None or chain[0] not in self.in_sheet:
+            return []
+        if not skeleton.vrm_name.get(limb, "").endswith("UpperLeg"):
+            return []
+        if skeleton.vrm_name.get(skeleton.human_above(chain[0]), "").endswith(("Leg", "Foot", "Toes")):
+            return []  # trousers and boots move with the leg
+        hips = [skeleton.rest[skeleton.human[side + "UpperLeg"]] for side in ("left", "right")]
+        middle = [(a + b) / 2 for a, b in zip(*hips)]
+        x, z = (sum(t[axis] for t in tips) / len(tips) - middle[axis] for axis in (0, 2))
+        away = math.hypot(x, z)
+        if away <= SAME_PLACE or z / away <= rules["behind"]:
+            return []
+        out = (x / away, 0.0, z / away) if z >= 0 else (math.copysign(1.0, x), 0.0, 0.0)
+        wide, scales, covers = size * rules["wider"], self.rules["collider_scales"], []
+        if z > 0:
+            half = abs(start[0] + end[0] - 2 * middle[0]) / 2
+            last = max(1, math.ceil(math.dist(start, end) / (wide * rules["lap_step"])))
+            row = [_add(start, _add(end, start, -1.0), j / last) for j in range(last + 1)]
+            covers.append((LAP, [
+                (s, [((x - half, y, z + size * s - wide), (x + half, y, z + size * s - wide), wide) for x, y, z in row])
+                for s in scales
+            ]))
+        covers.append((number, [
+            (s, [(_add(start, out, size * s - wide), _add(end, out, size * s - wide), wide)]) for s in scales
+        ]))
+        return covers
+
     def write(self, gltf: dict[str, Any], node_of: dict[int, int]) -> None:
         """Add the extension and the end nodes to the model."""
         model, skeleton, nodes = self.model, self.skeleton, gltf["nodes"]
@@ -373,7 +472,8 @@ class Springs:
                 self.left["colliders_without_bone_or_size"] += 1
             solids += [(index, node_of[bone], place[bone], *shape) for shape in shapes]
 
-        users: dict[tuple[int, float], list[int]] = {}
+        users: dict[tuple[int, float, int, int], list[int]] = {}
+        covers: dict[tuple[int, float, int, int], tuple[Vec, Vec, float]] = {}
         springs = []
         for number, chain in enumerate(c for c in self.chains if all(b in node_of for b in c)):
             # Contact is judged in the pose of the file, where the author placed the bodies.
@@ -395,6 +495,22 @@ class Springs:
                 ]
                 if not near:
                     continue
+                found = []
+                for kind, shapes in self._leg_covers(chain, tips, index, number, start, end, size):
+                    for s, parts in shapes:
+                        gaps = {i: min(_distance_to_segment(tips[i], a, b) - r for a, b, r in parts) for i in near}
+                        if min(gaps.values()) >= 0:
+                            found.append(kind)
+                            for i, gap in gaps.items():
+                                radius[i] = max(0.0, min(radius[i], gap))
+                            for j, part in enumerate(parts):
+                                covers[k, s, kind, j] = part
+                                users.setdefault((k, s, kind, j), []).append(number)
+                            break
+                if found:
+                    self.log["leg_covers"].append([model.bones[chain[0]].name, bodies[index].name])
+                if number in found:
+                    continue
                 gaps = {i: _distance_to_segment(tips[i], start, end or start) for i in near}
                 level = next((s for s in self.rules["collider_scales"] if min(gaps.values()) >= size * s), None)
                 if level != 1.0:
@@ -405,7 +521,7 @@ class Springs:
                     continue
                 for i, gap in gaps.items():
                     radius[i] = max(0.0, min(radius[i], gap - size * level))
-                users.setdefault((k, level), []).append(number)
+                users.setdefault((k, level, PLAIN, 0), []).append(number)
             joints = []
             for bone, hit in zip(chain, radius):
                 v = self.values[bone]
@@ -430,11 +546,12 @@ class Springs:
 
         # Colliders used by the same chains share a group.
         colliders, groups = [], {}
-        for (k, level), chains in sorted(users.items()):
-            index, node, origin, start, end, size = solids[k]
+        for key, chains in sorted(users.items()):
+            index, node, origin, start, end, size = solids[key[0]]
+            start, end, size = covers.get(key, (start, end, size * key[1]))
             start = self._to_t_pose(bodies[index].bone, start)
             end = None if end is None else self._to_t_pose(bodies[index].bone, end)
-            shape: dict[str, Any] = {"offset": list(_add(start, origin, -1.0)), "radius": size * level}
+            shape: dict[str, Any] = {"offset": list(_add(start, origin, -1.0)), "radius": size}
             if end is not None:
                 shape["tail"] = list(_add(end, origin, -1.0))
             groups.setdefault(tuple(chains), []).append(len(colliders))
@@ -450,6 +567,6 @@ class Springs:
         gltf["extensions"]["VRMC_springBone"] = body
         gltf["extensionsUsed"].append("VRMC_springBone")
         self.log["chains"], self.log["colliders"] = len(springs), len(colliders)
-        used = {solids[k][0] for k, _ in users}
+        used = {solids[k][0] for k, *_ in users}
         self.left["colliders_nothing_can_touch"] = sum(
             1 for i, b in enumerate(bodies) if b.mode == 0 and i not in used)

@@ -1,8 +1,8 @@
 /**
- * Himorogi Web Viewer — VRM 1.0 & 0.x Viewer Session (three r186 + @pixiv/three-vrm 3.6.1).
+ * Himorogi Web Viewer — VRM 1.0 & 0.x Viewer Session (three r186 + @pixiv/three-vrm 3.7.0).
  *
  * Phase 1 + Phase 3 capabilities:
- * - Uses MToonNodeMaterial for WebGPURenderer compatibility.
+ * - Uses MToonNodeMaterial (see mtoon-node-material.js) for WebGPURenderer compatibility.
  * - Enforces display-complete judgement via THREE.LoadingManager.
  * - Synchronized playback driven by ComparisonController's PlaybackSyncState:
  *   auto-sway, preset poses, built-in test motions, external VRMA/VMD clips,
@@ -16,7 +16,7 @@ import {
   VRMLoaderPlugin,
   VRMUtils,
 } from '@pixiv/three-vrm';
-import { MToonNodeMaterial } from '@pixiv/three-vrm/nodes';
+import { ViewerMToonNodeMaterial } from './mtoon-node-material.js';
 import {
   EXPRESSION_PRESET_CATALOG,
   evaluateComposedPose,
@@ -45,13 +45,30 @@ function createVrmGltfLoader(manager) {
   loader.crossOrigin = 'anonymous';
   loader.register((parser) => {
     const mtoonMaterialPlugin = new MToonMaterialLoaderPlugin(parser, {
-      materialType: MToonNodeMaterial,
+      materialType: ViewerMToonNodeMaterial,
     });
     return new VRMLoaderPlugin(parser, {
       mtoonMaterialPlugin,
     });
   });
   return loader;
+}
+
+/**
+ * three-vrm 3.7.0 adds a VRM 1.0 material bind once for every mesh that uses the material, so an
+ * expression changed a shared material two or more times over. Keep one of each.
+ */
+function dropRepeatedMaterialBinds(expressionManager) {
+  for (const expression of expressionManager?.expressions ?? []) {
+    const seen = new Set();
+    for (const bind of [...expression.binds]) {
+      if (!bind.material) continue;
+      const { material, type, targetValue, targetAlpha, scale, offset } = bind;
+      const key = JSON.stringify([material.uuid, type, targetValue, targetAlpha, scale, offset]);
+      if (seen.has(key)) expression.deleteBind(bind);
+      else seen.add(key);
+    }
+  }
 }
 
 export class VrmViewerSession {
@@ -174,6 +191,7 @@ export class VrmViewerSession {
 
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
     VRMUtils.combineSkeletons(gltf.scene);
+    dropRepeatedMaterialBinds(vrm.expressionManager);
 
     const metaVersion = String(vrm.meta?.metaVersion ?? 'unknown');
     const rotatedVrm0 = metaVersion === '0';
@@ -212,7 +230,7 @@ export class VrmViewerSession {
           if (!m) continue;
           totalMaterials += 1;
           seenUniqueMaterials.add(m);
-          if (m instanceof MToonNodeMaterial || m.isMToonNodeMaterial) {
+          if (m.isMToonNodeMaterial) {
             mtoonNodeCount += 1;
           }
           for (const k of Object.keys(m)) {

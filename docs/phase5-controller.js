@@ -759,6 +759,10 @@ export function initPhase5Controller(ctx) {
     if (el.btnVidStart) el.btnVidStart.disabled = false;
     if (el.btnVidStop) el.btnVidStop.disabled = true;
     if (!result) return;
+    if (!result.byteLength) {
+      setStatus(el.vidStatus, '動画に 1 コマも入りませんでした。画面が動いているときに、もう一度録画してください。', 'err');
+      return;
+    }
 
     if (lastVideoUrl) URL.revokeObjectURL(lastVideoUrl);
     lastVideoResult = result;
@@ -839,8 +843,9 @@ export function initPhase5Controller(ctx) {
             'busy'
           );
         },
-        onAutoStopped: (res) => {
-          finishVideoRecordingUi(res);
+        onAutoStopped: (res, err) => {
+          if (err) failVideoRecordingUi(err);
+          else finishVideoRecordingUi(res);
         },
       });
 
@@ -852,6 +857,12 @@ export function initPhase5Controller(ctx) {
     }
   }
 
+  function failVideoRecordingUi(err) {
+    if (el.btnVidStart) el.btnVidStart.disabled = false;
+    if (el.btnVidStop) el.btnVidStop.disabled = true;
+    setStatus(el.vidStatus, `動画を保存できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
+  }
+
   async function stopVideoRecording() {
     if (!videoRecorder.isRecording()) return;
     if (el.btnVidStop) el.btnVidStop.disabled = true;
@@ -860,8 +871,7 @@ export function initPhase5Controller(ctx) {
       const res = await videoRecorder.stop();
       finishVideoRecordingUi(res);
     } catch (err) {
-      if (el.btnVidStart) el.btnVidStart.disabled = false;
-      setStatus(el.vidStatus, `動画を保存できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
+      failVideoRecordingUi(err);
     }
   }
 
