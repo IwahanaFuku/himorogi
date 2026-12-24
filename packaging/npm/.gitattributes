@@ -1,0 +1,2 @@
+# npm publishes the working-tree bytes; a CRLF shebang breaks cli.js outside Windows.
+*.js text eol=lf

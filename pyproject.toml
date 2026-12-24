@@ -1,0 +1,50 @@
+# PyPI package "himorogi". The core has one source, web-viewer/py-core; it is
+# mapped into the wheel as himorogi/_core at build time, never copied by hand.
+# (package.json next to this file is the Unity package, not the npm wrapper;
+# the npm wrapper lives in packaging/npm.)
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "himorogi"
+dynamic = ["version"]
+description = "Himorogi — a CLI tool for VRM conversion workflows: MToon conversion, expression presets, SpringBone, VRM 0.x/1.0 conversion, lint and verification."
+readme = "packaging/pypi/README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "iwahana" }]
+keywords = ["vrm", "gltf", "mtoon", "springbone", "avatar", "converter"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Multimedia :: Graphics :: 3D Modeling",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/IwahanaFuku/himorogi"
+Issues = "https://github.com/IwahanaFuku/himorogi/issues"
+
+[project.scripts]
+himorogi = "himorogi.__main__:main"
+
+[tool.setuptools]
+packages = ["himorogi", "himorogi._core"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"himorogi" = "packaging/pypi/himorogi"
+"himorogi._core" = "web-viewer/py-core"
+
+# dict_records_sample.jsonl is left out on purpose: it quotes third-party model
+# terms and only the web viewer's demo reads it.
+[tool.setuptools.package-data]
+"himorogi._core" = ["readme_patterns.json", "rules/*.json"]
+
+[tool.setuptools.dynamic]
+version = { attr = "himorogi.__version__" }

@@ -11,3 +11,10 @@ Library/
 Temp/
 obj/
 bin/
+__pycache__/
+*.egg-info/
+/build/
+/dist/
+/packaging/npm/vendor/
+/packaging/npm/LICENSE
+/packaging/npm/*.tgz

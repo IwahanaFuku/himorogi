@@ -283,6 +283,15 @@
         "普通",
         "真顔"
       ],
+      "exact_only": [
+        "default",
+        "normal",
+        "rest",
+        "通常",
+        "デフォルト",
+        "標準",
+        "普通"
+      ],
       "partial": [
         "neutral",
         "ニュートラル",
