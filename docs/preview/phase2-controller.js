@@ -10,6 +10,7 @@
  *  - PMX terms dictionary linking (custom dictionary upload, re-match, 3-way check, GateResult JSON upload)
  */
 
+import { presetLabel, stageLabel } from './labels.js';
 import {
   STAGE_DEFINITIONS,
   STAGE_DEF_MAP,
@@ -48,6 +49,10 @@ function triggerBlobDownload(blob, fileName) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function matchSummary(s) {
+  return `完全に同じ ${s.exact_sha256_count ?? 0} 件、空白だけ違う ${s.normalized_text_count ?? 0} 件、見つからない ${s.unknown_count ?? 0} 件`;
 }
 
 function setStatus(node, text, level = '') {
@@ -93,7 +98,7 @@ function evaluateIndividualStageStatus(stageId, stageOptions, res, stageReport) 
     return {
       failed: true,
       level: 'err',
-      text: `個別段 [${stageId}] 失敗: ${errReason}`,
+      text: `${stageLabel(stageId)}に失敗しました。${errReason}`,
     };
   }
 
@@ -107,14 +112,14 @@ function evaluateIndividualStageStatus(stageId, stageOptions, res, stageReport) 
       return {
         failed: true,
         level: 'err',
-        text: `個別段 [lint] 失敗 (--fail-on-error): ${errReason}`,
+        text: `直す必要がある問題が見つかりました。${errReason}`,
       };
     }
 
     return {
       failed: false,
       level: errCount > 0 || warnCount > 0 ? 'warn' : 'ok',
-      text: `個別段 [lint] 完了 (${res.execMs}ms): ${res.headline || '診断完了'}`,
+      text: '診断しました。',
     };
   }
 
@@ -123,14 +128,14 @@ function evaluateIndividualStageStatus(stageId, stageOptions, res, stageReport) 
       return {
         failed: true,
         level: 'err',
-        text: `個別段 [verify] 失敗: ${errReason}`,
+        text: `検証に失敗しました。${errReason}`,
       };
     }
     const verifyOk = stageReport.summary?.ok !== false;
     return {
       failed: false,
       level: verifyOk ? 'ok' : 'warn',
-      text: `個別段 [verify] 完了 (${res.execMs}ms): ${res.headline || (verifyOk ? 'OK' : 'ISSUE')}`,
+      text: '検証しました。',
     };
   }
 
@@ -139,14 +144,14 @@ function evaluateIndividualStageStatus(stageId, stageOptions, res, stageReport) 
     return {
       failed: true,
       level: 'err',
-      text: `個別段 [${stageId}] 失敗: ${errReason}`,
+      text: `${stageLabel(stageId)}に失敗しました。${errReason}`,
     };
   }
 
   return {
     failed: false,
     level: 'ok',
-    text: `個別段 [${stageId}] 完了 (${res.execMs}ms): ${res.headline || '成功'}`,
+    text: `${stageLabel(stageId)}を実行しました。`,
   };
 }
 
@@ -162,6 +167,7 @@ export function initPhase2Controller(ctx) {
     motion: document.getElementById('panel-motion'),
     springbone: document.getElementById('panel-springbone'),
     display: document.getElementById('panel-display'),
+    export: document.getElementById('panel-export'),
   };
 
   const el = {
@@ -310,7 +316,7 @@ export function initPhase2Controller(ctx) {
     for (const def of STAGE_DEFINITIONS) {
       const opt = document.createElement('option');
       opt.value = def.id;
-      opt.textContent = def.label;
+      opt.textContent = stageLabel(def.id);
       el.selectStage.appendChild(opt);
     }
     el.selectStage.value = 'lint';
@@ -320,7 +326,7 @@ export function initPhase2Controller(ctx) {
       if (!def.batchable) continue;
       const opt = document.createElement('option');
       opt.value = def.id;
-      opt.textContent = def.label;
+      opt.textContent = stageLabel(def.id);
       el.selectBatchStage.appendChild(opt);
     }
     el.selectBatchStage.value = 'lint';
@@ -332,10 +338,10 @@ export function initPhase2Controller(ctx) {
   function populateBatchPresets(presetsConfig) {
     const presets = presetsConfig?.presets || {};
     el.selectBatchPreset.innerHTML = '';
-    for (const [name, def] of Object.entries(presets)) {
+    for (const name of Object.keys(presets)) {
       const opt = document.createElement('option');
       opt.value = name;
-      opt.textContent = `${name} (${(def.stages || []).length}段)`;
+      opt.textContent = presetLabel(name);
       el.selectBatchPreset.appendChild(opt);
     }
     if (presets.default) {
@@ -351,9 +357,9 @@ export function initPhase2Controller(ctx) {
         : ctx.getActivePackage()?.name || 'model.vrm';
     try {
       const opts = collectStageOptions(el.stageParamsForm, stageId);
-      el.stageCliPreview.textContent = `CLI 相当: ${formatCliPreview(stageId, opts, srcName)}`;
+      el.stageCliPreview.textContent = formatCliPreview(stageId, opts, srcName);
     } catch (err) {
-      el.stageCliPreview.textContent = `パラメータ確認: ${err instanceof Error ? err.message : String(err)}`;
+      el.stageCliPreview.textContent = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -361,7 +367,7 @@ export function initPhase2Controller(ctx) {
     const stageId = el.selectStage.value || 'lint';
     const def = STAGE_DEF_MAP.get(stageId);
     el.stageDesc.textContent = def
-      ? `${def.description} [コア: ${def.cliModule}]`
+      ? def.description
       : '';
     renderStageParamsForm(el.stageParamsForm, stageId, 'sp');
     updateStageCliPreview();
@@ -386,7 +392,7 @@ export function initPhase2Controller(ctx) {
         })();
 
     if (!targetInput || !targetInput.bytes) {
-      setStatus(el.stageStatus, '入力モデルが読み込まれていません。', 'err');
+      setStatus(el.stageStatus, '先にモデルを開いてください。', 'err');
       return;
     }
 
@@ -394,7 +400,7 @@ export function initPhase2Controller(ctx) {
     try {
       stageOptions = collectStageOptions(el.stageParamsForm, stageId);
     } catch (err) {
-      setStatus(el.stageStatus, `パラメータエラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.stageStatus, `設定を直してください。${err instanceof Error ? err.message : String(err)}`, 'err');
       return;
     }
 
@@ -405,8 +411,8 @@ export function initPhase2Controller(ctx) {
     refreshStates();
     setStatus(
       el.stageStatus,
-      `個別段 [${stageId}] を実行中 (${targetInput.name})... 3D 描画は継続します`,
-      'warn'
+      `${stageLabel(stageId)}を実行しています`,
+      'busy'
     );
 
     try {
@@ -448,11 +454,7 @@ export function initPhase2Controller(ctx) {
           textReport: res.stageReportText,
           glbUnknownChunks: res.glbUnknownChunks,
         });
-        setStatus(
-          el.lintStatus,
-          `Lint 完了 (${targetInput.name}): 全 ${stageReport.summary?.total_checks ?? 21} 項目 (error=${stageReport.summary?.error ?? 0}, warning=${stageReport.summary?.warning ?? 0}, info=${stageReport.summary?.info ?? 0}, ok=${stageReport.summary?.ok ?? 0})`,
-          stageReport.summary?.error > 0 ? 'err' : stageReport.summary?.warning > 0 ? 'warn' : 'ok'
-        );
+        setStatus(el.lintStatus, '');
       } else if (stageId === 'verify' && stageReport) {
         lastVerifyResult = {
           inputName: targetInput.name,
@@ -468,11 +470,7 @@ export function initPhase2Controller(ctx) {
           textReport: res.stageReportText,
           glbUnknownChunks: res.glbUnknownChunks,
         });
-        setStatus(
-          el.verifyStatus,
-          `Verify 完了 (${targetInput.name}): ${stageReport.summary?.ok ? 'OK' : `ISSUE (破損参照 ${stageReport.summary?.total_broken_refs ?? 0}件)`}`,
-          stageReport.summary?.ok ? 'ok' : 'err'
-        );
+        setStatus(el.verifyStatus, '');
       }
 
       // Preview mutated output on the Right Pane (After)
@@ -498,7 +496,7 @@ export function initPhase2Controller(ctx) {
     } catch (err) {
       setStatus(
         el.stageStatus,
-        `個別段 [${stageId}] 実行エラー: ${err instanceof Error ? err.message : String(err)}`,
+        `実行できませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     } finally {
@@ -546,7 +544,7 @@ export function initPhase2Controller(ctx) {
     if (ctx.isBusy()) return;
     ctx.setBusy(true);
     refreshStates();
-    setStatus(el.lintStatus, `Lint 診断（21項目）を実行中 (${inputName})... 3D 描画は継続します`, 'warn');
+    setStatus(el.lintStatus, '診断しています', 'busy');
 
     try {
       const res = await ctx.callWorker('run-stage', {
@@ -559,7 +557,7 @@ export function initPhase2Controller(ctx) {
 
       const { report, reportJson } = extractStageReportFromWorkerResult(res);
       if (!report) {
-        throw new Error(res.stageError?.message || res.stageError?.reason || 'Lint レポートが取得できませんでした');
+        throw new Error(res.stageError?.message || res.stageError?.reason || '結果を取り出せませんでした。');
       }
 
       lastLintResult = {
@@ -578,14 +576,9 @@ export function initPhase2Controller(ctx) {
         glbUnknownChunks: res.glbUnknownChunks,
       });
 
-      const s = report.summary || {};
-      setStatus(
-        el.lintStatus,
-        `Lint 診断完了 (${inputName}, ${res.execMs}ms): 全 ${s.total_checks ?? 21} 項目 — error=${s.error ?? 0}, warning=${s.warning ?? 0}, info=${s.info ?? 0}, ok=${s.ok ?? 0}`,
-        s.error > 0 ? 'err' : s.warning > 0 ? 'warn' : 'ok'
-      );
+      setStatus(el.lintStatus, '');
     } catch (err) {
-      setStatus(el.lintStatus, `Lint 実行エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.lintStatus, `診断できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       ctx.setBusy(false);
       refreshStates();
@@ -609,7 +602,7 @@ export function initPhase2Controller(ctx) {
     if (ctx.isBusy()) return;
     ctx.setBusy(true);
     refreshStates();
-    setStatus(el.verifyStatus, `Verify 単独検証を実行中 (${inputName})... 3D 描画は継続します`, 'warn');
+    setStatus(el.verifyStatus, '検証しています', 'busy');
 
     try {
       const res = await ctx.callWorker('run-stage', {
@@ -622,7 +615,7 @@ export function initPhase2Controller(ctx) {
 
       const { report, reportJson } = extractStageReportFromWorkerResult(res);
       if (!report) {
-        throw new Error(res.stageError?.message || res.stageError?.reason || 'Verify レポートが取得できませんでした');
+        throw new Error(res.stageError?.message || res.stageError?.reason || '結果を取り出せませんでした。');
       }
 
       lastVerifyResult = {
@@ -641,16 +634,9 @@ export function initPhase2Controller(ctx) {
         glbUnknownChunks: res.glbUnknownChunks,
       });
 
-      const s = report.summary || {};
-      setStatus(
-        el.verifyStatus,
-        s.ok
-          ? `Verify 完了 (${inputName}, ${res.execMs}ms): OK — 全 ${s.total_checks} チェック通過 / 参照 ${s.total_refs_checked} 件 / 破損参照 0 件`
-          : `Verify 完了 (${inputName}, ${res.execMs}ms): ISSUE — ${s.issue_checks} チェックで破損参照 ${s.total_broken_refs} 件を検出`,
-        s.ok ? 'ok' : 'err'
-      );
+      setStatus(el.verifyStatus, '');
     } catch (err) {
-      setStatus(el.verifyStatus, `Verify 実行エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.verifyStatus, `検証できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       ctx.setBusy(false);
       refreshStates();
@@ -671,10 +657,10 @@ export function initPhase2Controller(ctx) {
   // Batch Execution Tab
   // ==========================================================================
   function renderBatchQueue() {
-    el.batchQueueTitle.textContent = `バッチ対象ファイル: ${batchQueue.length} 件`;
+    el.batchQueueTitle.textContent = `${batchQueue.length} 件`;
+    document.getElementById('batch-queue-box').hidden = batchQueue.length === 0;
     if (batchQueue.length === 0) {
-      el.batchQueueList.innerHTML =
-        '<span class="small muted-txt">まだファイルがありません。複数ファイル / フォルダ / ZIP をドロップするか「サンプル 3 件を追加」を押してください。</span>';
+      el.batchQueueList.innerHTML = '';
       refreshStates();
       return;
     }
@@ -682,11 +668,11 @@ export function initPhase2Controller(ctx) {
     el.batchQueueList.innerHTML = batchQueue
       .map(
         (f, idx) => `
-          <span class="batch-queue-pill">
-            <span class="mono">${escapeHtml(f.relativePath)}</span>
-            <span class="small muted-txt">(${formatBytes(f.bytes.byteLength)})</span>
-            <button type="button" class="btn-remove-batch-item" data-idx="${idx}" title="キューから削除">×</button>
-          </span>
+          <div class="queue-row">
+            <span class="name">${escapeHtml(f.relativePath)}</span>
+            <span class="muted">${formatBytes(f.bytes.byteLength)}</span>
+            <button type="button" class="btn-remove-batch-item quiet" data-idx="${idx}" aria-label="${escapeHtml(f.relativePath)} を外す">外す</button>
+          </div>
         `
       )
       .join('');
@@ -712,11 +698,11 @@ export function initPhase2Controller(ctx) {
       a.relativePath.localeCompare(b.relativePath)
     );
     renderBatchQueue();
-    const skipNote = skippedCount > 0 ? `（対象外 ${skippedCount} 件は除外）` : '';
+    const skipNote = skippedCount > 0 ? `対応していない ${skippedCount} 件は入れていません。` : '';
     setStatus(
       el.batchStatus,
-      `バッチキューへ ${entries.length} 件追加しました（合計 ${batchQueue.length} 件）${skipNote}。`,
-      entries.length > 0 ? 'ok' : 'warn'
+      entries.length > 0 ? skipNote : `追加できるモデルがありませんでした。${skipNote}`,
+      entries.length > 0 ? '' : 'warn'
     );
   }
 
@@ -750,7 +736,7 @@ export function initPhase2Controller(ctx) {
       try {
         stageOptions = collectStageOptions(el.batchStageParams, stageName);
       } catch (err) {
-        setStatus(el.batchStatus, `パラメータエラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+        setStatus(el.batchStatus, `設定を直してください。${err instanceof Error ? err.message : String(err)}`, 'err');
         return;
       }
     }
@@ -760,8 +746,8 @@ export function initPhase2Controller(ctx) {
     refreshStates();
     setStatus(
       el.batchStatus,
-      `一括実行を開始 (${batchQueue.length}件 / ${batchMode})... 3D 描画は継続します`,
-      'warn'
+      `変換しています（0 / ${batchQueue.length}）`,
+      'busy'
     );
 
     try {
@@ -786,8 +772,8 @@ export function initPhase2Controller(ctx) {
         (prog) => {
           setStatus(
             el.batchStatus,
-            `一括実行中 (${prog.index}/${prog.total}): ${prog.currentFile} ... 3D 描画継続中`,
-            'warn'
+            `変換しています（${prog.index} / ${prog.total}）${prog.currentFile}`,
+            'busy'
           );
         }
       );
@@ -804,20 +790,14 @@ export function initPhase2Controller(ctx) {
         });
         setStatus(
           el.batchStatus,
-          `右画面 (After) へバッチ出力をプレビュー読込しました: ${outObj.outputRelativePath}`,
+          `${outObj.outputRelativePath} を「変換後」に表示しました。`,
           'ok'
         );
       });
 
-      const s = res.aggregateReport?.summary || {};
-      const hasFailures = Number(s.failed_files || 0) > 0;
-      setStatus(
-        el.batchStatus,
-        `一括実行完了 (${res.execMs}ms): 成功 ${s.succeeded_files ?? 0}/${s.total_files ?? batchQueue.length}, 失敗 ${s.failed_files ?? 0}（全失敗理由を集約レポートに明示・ZIP ダウンロード可能）`,
-        hasFailures ? 'warn' : 'ok'
-      );
+      setStatus(el.batchStatus, '');
     } catch (err) {
-      setStatus(el.batchStatus, `一括実行エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.batchStatus, `まとめて変換できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       ctx.setBusy(false);
       refreshStates();
@@ -863,7 +843,7 @@ export function initPhase2Controller(ctx) {
   function renderDictPanel(dictLinkResult, meta = {}) {
     if (!dictLinkResult) {
       el.dictReportContainer.innerHTML =
-        '<div class="empty-note">PMX モデルを開くと自動で辞書照合結果が表示されます（「3パターン動作確認」でも確認可）。</div>';
+'';
       return;
     }
     el.dictReportContainer.innerHTML = renderDictLinkSectionHtml(dictLinkResult, meta);
@@ -876,7 +856,7 @@ export function initPhase2Controller(ctx) {
     const customDict = ctx.getCustomDictionary();
     ctx.setBusy(true);
     refreshStates();
-    setStatus(el.dictStatus, '現在の PMX ゲート結果を規約辞書で再照合中...', 'warn');
+    setStatus(el.dictStatus, '照合しています', 'busy');
 
     try {
       const res = await ctx.callWorker('pmx-terms-dict-link', {
@@ -897,11 +877,11 @@ export function initPhase2Controller(ctx) {
       const s = res.dictLinkResult.summary || {};
       setStatus(
         el.dictStatus,
-        `再照合完了 (${res.execMs}ms): 完全一致=${s.exact_sha256_count ?? 0}, 正規化一致=${s.normalized_text_count ?? 0}, 未知=${s.unknown_count ?? 0}（ゲート verdict は変更なし）`,
+        matchSummary(s),
         res.dictLinkResult.status === 'ok' ? 'ok' : 'err'
       );
     } catch (err) {
-      setStatus(el.dictStatus, `規約辞書再照合エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.dictStatus, `照合できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       ctx.setBusy(false);
       refreshStates();
@@ -913,7 +893,7 @@ export function initPhase2Controller(ctx) {
     const customDict = ctx.getCustomDictionary();
     ctx.setBusy(true);
     refreshStates();
-    setStatus(el.dictStatus, '3パターン動作確認（完全一致 / 正規化一致 / 未知）を実行中...', 'warn');
+    setStatus(el.dictStatus, '照合しています', 'busy');
 
     try {
       const res = await ctx.callWorker('pmx-terms-dict-link-demo', {
@@ -931,11 +911,11 @@ export function initPhase2Controller(ctx) {
       const s = res.dictLinkResult.summary || {};
       setStatus(
         el.dictStatus,
-        `3パターン動作確認完了 (${res.execMs}ms): 完全一致=${s.exact_sha256_count ?? 0} / 正規化一致=${s.normalized_text_count ?? 0} / 未知=${s.unknown_count ?? 0} | verdict_modified=${res.dictLinkResult.verdict_modified}`,
+        matchSummary(s),
         res.dictLinkResult.status === 'ok' ? 'ok' : 'err'
       );
     } catch (err) {
-      setStatus(el.dictStatus, `3パターン動作確認エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.dictStatus, `照合できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       ctx.setBusy(false);
       refreshStates();
@@ -1031,11 +1011,11 @@ export function initPhase2Controller(ctx) {
   wireMiniDropZone(el.batchDropZone, async (e) => {
     try {
       const { files, skipped } = await intakeBatchFilesFromDataTransfer(e.dataTransfer, (m) =>
-        setStatus(el.batchStatus, m, 'warn')
+        setStatus(el.batchStatus, m, 'busy')
       );
       appendToBatchQueue(files, skipped.length);
     } catch (err) {
-      setStatus(el.batchStatus, `バッチ読込エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.batchStatus, `追加できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     }
   });
 
@@ -1043,11 +1023,11 @@ export function initPhase2Controller(ctx) {
     if (!el.inputBatchFiles.files || el.inputBatchFiles.files.length === 0) return;
     try {
       const { files, skipped } = await intakeBatchFilesFromFileList(el.inputBatchFiles.files, (m) =>
-        setStatus(el.batchStatus, m, 'warn')
+        setStatus(el.batchStatus, m, 'busy')
       );
       appendToBatchQueue(files, skipped.length);
     } catch (err) {
-      setStatus(el.batchStatus, `バッチ読込エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.batchStatus, `追加できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       el.inputBatchFiles.value = '';
     }
@@ -1057,18 +1037,18 @@ export function initPhase2Controller(ctx) {
     if (!el.inputBatchFolder.files || el.inputBatchFolder.files.length === 0) return;
     try {
       const { files, skipped } = await intakeBatchFilesFromFileList(el.inputBatchFolder.files, (m) =>
-        setStatus(el.batchStatus, m, 'warn')
+        setStatus(el.batchStatus, m, 'busy')
       );
       appendToBatchQueue(files, skipped.length);
     } catch (err) {
-      setStatus(el.batchStatus, `フォルダ読込エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.batchStatus, `フォルダを追加できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       el.inputBatchFolder.value = '';
     }
   });
 
   el.btnBatchAddSamples.addEventListener('click', async () => {
-    setStatus(el.batchStatus, 'サンプル 3 件 (Seed-san / AliciaSolid / 合成 glTF JSON) を取得中...', 'warn');
+    setStatus(el.batchStatus, 'サンプルを取得しています', 'busy');
     try {
       const added = [];
       for (const sid of ['vrm1', 'vrm0', 'gltf_sample']) {
@@ -1081,7 +1061,7 @@ export function initPhase2Controller(ctx) {
       }
       appendToBatchQueue(added, 0);
     } catch (err) {
-      setStatus(el.batchStatus, `サンプル追加エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.batchStatus, `サンプルを取得できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     }
   });
 
@@ -1099,7 +1079,7 @@ export function initPhase2Controller(ctx) {
   el.btnBatchClear.addEventListener('click', () => {
     batchQueue = [];
     renderBatchQueue();
-    setStatus(el.batchStatus, 'バッチキューを空にしました。', '');
+    setStatus(el.batchStatus, '');
   });
 
   el.selectBatchMode.addEventListener('change', updateBatchModeUI);
@@ -1115,20 +1095,20 @@ export function initPhase2Controller(ctx) {
     try {
       const text = await file.text();
       ctx.setCustomDictionary(text, file.name);
-      el.dictActiveLabel.textContent = `カスタム辞書 (${file.name}, ${formatBytes(file.size)})`;
-      setStatus(el.dictStatus, `カスタム辞書を読み込みました: ${file.name}`, 'ok');
+      el.dictActiveLabel.textContent = file.name;
+      setStatus(el.dictStatus, `${file.name} を読み込みました。`, 'ok');
       if (ctx.getLastPmxGate()) {
         await runDictRematchOnCurrentGate();
       }
     } catch (err) {
-      setStatus(el.dictStatus, `辞書ファイル読込エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.dictStatus, `辞書を読み込めませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     }
   });
 
   el.btnDictReset.addEventListener('click', async () => {
     ctx.setCustomDictionary(null, null);
-    el.dictActiveLabel.textContent = '内蔵サンプル辞書 (dict_records_sample.jsonl)';
-    setStatus(el.dictStatus, '内蔵サンプル辞書 (py-core/dict_records_sample.jsonl) に戻しました。', 'ok');
+    el.dictActiveLabel.textContent = '付属のサンプル辞書';
+    setStatus(el.dictStatus, '付属の辞書に戻しました。', 'ok');
     if (ctx.getLastPmxGate()) {
       await runDictRematchOnCurrentGate();
     }
@@ -1144,7 +1124,7 @@ export function initPhase2Controller(ctx) {
     const customDict = ctx.getCustomDictionary();
     ctx.setBusy(true);
     refreshStates();
-    setStatus(el.dictStatus, `GateResult JSON (${file.name}) を規約辞書で照合中...`, 'warn');
+    setStatus(el.dictStatus, '照合しています', 'busy');
     try {
       const gateText = await file.text();
       const res = await ctx.callWorker('pmx-terms-dict-link', {
@@ -1159,11 +1139,11 @@ export function initPhase2Controller(ctx) {
       const s = res.dictLinkResult.summary || {};
       setStatus(
         el.dictStatus,
-        `照合完了 (${file.name}, ${res.execMs}ms): 完全一致=${s.exact_sha256_count ?? 0}, 正規化一致=${s.normalized_text_count ?? 0}, 未知=${s.unknown_count ?? 0}`,
+        matchSummary(s),
         res.dictLinkResult.status === 'ok' ? 'ok' : 'err'
       );
     } catch (err) {
-      setStatus(el.dictStatus, `GateResult JSON 照合エラー: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      setStatus(el.dictStatus, `照合できませんでした。${err instanceof Error ? err.message : String(err)}`, 'err');
     } finally {
       ctx.setBusy(false);
       refreshStates();
@@ -1189,13 +1169,19 @@ export function initPhase2Controller(ctx) {
       if (dictLinkResult) {
         setStatus(
           el.dictStatus,
-          `PMX 規約ゲート連動照合完了: 完全一致=${s.exact_sha256_count ?? 0} / 正規化一致=${s.normalized_text_count ?? 0} / 未知=${s.unknown_count ?? 0}（verdict 変更なし）`,
+          matchSummary(s),
           dictLinkResult.status === 'ok' ? 'ok' : 'err'
         );
       }
       refreshStates();
     },
     onBeforeModelChanged() {
+      lastLintResult = null;
+      lastVerifyResult = null;
+      renderLintDiagnosticPanel(el.lintReportContainer, null);
+      renderStandaloneVerifyReport(el.verifyReportContainer, null);
+      setStatus(el.lintStatus, '');
+      setStatus(el.verifyStatus, '');
       updateStageCliPreview();
       refreshStates();
     },
@@ -1220,12 +1206,7 @@ export function initPhase2Controller(ctx) {
         glbUnknownChunks: lintReport.glb_unknown_chunks || meta.glbUnknownChunks || [],
       };
       renderLintDiagnosticPanel(el.lintReportContainer, lintReport, meta);
-      const s = lintReport.summary || {};
-      setStatus(
-        el.lintStatus,
-        `パイプライン内 Lint 結果を反映しました (${meta.inputName || ''}): 全 ${s.total_checks ?? 21} 項目 (error=${s.error ?? 0}, warning=${s.warning ?? 0}, info=${s.info ?? 0}, ok=${s.ok ?? 0})`,
-        s.error > 0 ? 'err' : s.warning > 0 ? 'warn' : 'ok'
-      );
+      setStatus(el.lintStatus, '');
       refreshStates();
     },
   };

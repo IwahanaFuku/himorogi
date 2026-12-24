@@ -46,6 +46,15 @@ class PropertyRule:
 
 
 @dataclass(frozen=True)
+class ShaderVariant:
+    """Declared generated shader variant matched by a ``RuleSet``."""
+
+    shader: str
+    dropped_properties: dict[str, PropertyRule] = field(default_factory=dict)
+    description: str | None = None
+
+
+@dataclass(frozen=True)
 class RuleSet:
     """Validated collection of parameter conversion rules for a shader pair."""
 
@@ -55,6 +64,49 @@ class RuleSet:
     schema_version: int = 1
     target_spec: str | None = None
     description: str | None = None
+    source_shader_variants: tuple[ShaderVariant, ...] = ()
+
+    @property
+    def matched_shaders(self) -> tuple[str, ...]:
+        """All canonical shader names matched by this rule set."""
+        return (self.source_shader, *(v.shader for v in self.source_shader_variants))
+
+    def match_variant(self, shader: str | None) -> ShaderVariant | None:
+        """Return the matching ``ShaderVariant`` for ``shader``, or ``None``."""
+        if not isinstance(shader, str):
+            return None
+        norm = shader.strip().lower()
+        if not norm:
+            return None
+        for variant in self.source_shader_variants:
+            if variant.shader.strip().lower() == norm:
+                return variant
+        return None
+
+    def matches_shader(self, shader: str | None) -> bool:
+        """Return True if ``shader`` matches ``source_shader`` or a declared variant."""
+        if not isinstance(shader, str):
+            return False
+        norm = shader.strip().lower()
+        if not norm:
+            return False
+        if norm == self.source_shader.strip().lower():
+            return True
+        return self.match_variant(norm) is not None
+
+    def get_rule_for_shader(
+        self,
+        source_property: str,
+        shader: str | None = None,
+    ) -> PropertyRule | None:
+        """Return the rule for ``source_property``, including variant drop rules."""
+        base_rule = self.rules.get(source_property)
+        if base_rule is not None:
+            return base_rule
+        variant = self.match_variant(shader)
+        if variant is not None:
+            return variant.dropped_properties.get(source_property)
+        return None
 
 
 @dataclass(frozen=True)
@@ -374,6 +426,91 @@ def parse_rules(data: Any, *, source_name: str = "<memory>") -> RuleSet:
             note=note,
         )
 
+    raw_variants = data.get("source_shader_variants")
+    parsed_variants: list[ShaderVariant] = []
+    if raw_variants is not None:
+        if not isinstance(raw_variants, list):
+            raise RuleLoadError(
+                f"{source_name}: 'source_shader_variants' must be a list if set."
+            )
+        seen_shaders: set[str] = {source_shader.strip().lower()}
+        for v_idx, v_entry in enumerate(raw_variants):
+            v_prefix = f"{source_name}: source_shader_variants[{v_idx}]"
+            if not isinstance(v_entry, dict):
+                raise RuleLoadError(f"{v_prefix}: variant entry must be an object.")
+
+            v_shader = v_entry.get("shader")
+            if not _is_non_empty_str(v_shader):
+                raise RuleLoadError(
+                    f"{v_prefix}: 'shader' must be a non-empty string."
+                )
+            v_shader_norm = v_shader.strip().lower()
+            if v_shader_norm in seen_shaders:
+                raise RuleLoadError(
+                    f"{v_prefix}: duplicate source shader variant {v_shader!r}."
+                )
+            seen_shaders.add(v_shader_norm)
+
+            v_desc = v_entry.get("description")
+            if v_desc is not None and not isinstance(v_desc, str):
+                raise RuleLoadError(
+                    f"{v_prefix}: 'description' must be a string if set."
+                )
+
+            raw_dropped = v_entry.get("dropped_properties")
+            v_dropped: dict[str, PropertyRule] = {}
+            if raw_dropped is not None:
+                if not isinstance(raw_dropped, list):
+                    raise RuleLoadError(
+                        f"{v_prefix}: 'dropped_properties' must be a list if set."
+                    )
+                for d_idx, d_entry in enumerate(raw_dropped):
+                    d_prefix = f"{v_prefix}.dropped_properties[{d_idx}]"
+                    if not isinstance(d_entry, dict):
+                        raise RuleLoadError(
+                            f"{d_prefix}: dropped property entry must be an object."
+                        )
+                    d_source = d_entry.get("source")
+                    if not _is_non_empty_str(d_source):
+                        raise RuleLoadError(
+                            f"{d_prefix}: 'source' must be a non-empty string."
+                        )
+                    if d_source in parsed:
+                        raise RuleLoadError(
+                            f"{d_prefix}: dropped property {d_source!r} conflicts "
+                            "with a base rule in 'rules'."
+                        )
+                    if d_source in v_dropped:
+                        raise RuleLoadError(
+                            f"{d_prefix}: duplicate dropped property {d_source!r}."
+                        )
+                    d_reason = d_entry.get("reason")
+                    if not _is_non_empty_str(d_reason):
+                        raise RuleLoadError(
+                            f"{d_prefix}: dropped property requires a non-empty 'reason'."
+                        )
+                    d_note = d_entry.get("note")
+                    if d_note is not None and not isinstance(d_note, str):
+                        raise RuleLoadError(
+                            f"{d_prefix}: 'note' must be a string if set."
+                        )
+                    v_dropped[d_source] = PropertyRule(
+                        source=d_source,
+                        target=None,
+                        transform="drop",
+                        params={},
+                        reason=d_reason,
+                        note=d_note,
+                    )
+
+            parsed_variants.append(
+                ShaderVariant(
+                    shader=v_shader.strip(),
+                    dropped_properties=v_dropped,
+                    description=v_desc,
+                )
+            )
+
     return RuleSet(
         source_shader=source_shader,
         target_shader=target_shader,
@@ -381,6 +518,7 @@ def parse_rules(data: Any, *, source_name: str = "<memory>") -> RuleSet:
         schema_version=schema_version,
         target_spec=target_spec,
         description=description,
+        source_shader_variants=tuple(parsed_variants),
     )
 
 
@@ -580,7 +718,7 @@ def convert_material(material: Any, rules: RuleSet) -> ConversionResult:
 
     input_shader = material.get("shader")
     if isinstance(input_shader, str) and input_shader.strip():
-        if input_shader.strip().lower() != rules.source_shader.strip().lower():
+        if not rules.matches_shader(input_shader):
             warnings.append(
                 f"Input shader {input_shader!r} does not match rule table "
                 f"source_shader {rules.source_shader!r}; applied rules anyway."
@@ -600,10 +738,11 @@ def convert_material(material: Any, rules: RuleSet) -> ConversionResult:
 
     converted_props: dict[str, Any] = converted["properties"]
 
+    shader_for_lookup = input_shader if isinstance(input_shader, str) else None
     for prop_name, prop_value in properties.items():
         key = str(prop_name)
         orig_copy = _safe_deepcopy(prop_value)
-        rule = rules.rules.get(key)
+        rule = rules.get_rule_for_shader(key, shader_for_lookup)
 
         if rule is None:
             unmapped.append(

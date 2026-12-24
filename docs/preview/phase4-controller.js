@@ -13,6 +13,7 @@
  *  - Supplies himorogi_overrides.json for Phase 1 / Phase 2 / Phase 4 ZIP downloads
  */
 
+import { plainLabel } from './labels.js';
 import {
   CHAIN_OVERRIDE_EXCLUDE,
   DEFAULT_SPRINGBONE_BOUNDS,
@@ -58,6 +59,15 @@ function triggerBlobDownload(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+function describeOverrides(sum) {
+  const parts = [
+    [sum.chainTotal, `種類の変更 ${sum.chainTotal} 本`],
+    [sum.presetParamCount, `揺れ方 ${sum.presetParamCount} 項目`],
+    [sum.expressionAdjustmentsCount, `表情 ${sum.expressionAdjustmentsCount} 個`],
+  ];
+  return `調整: ${parts.filter(([n]) => n > 0).map(([, text]) => text).join('、')}`;
+}
+
 function setStatus(node, text, level = '') {
   if (!node) return;
   node.textContent = text;
@@ -81,8 +91,6 @@ export function initPhase4Controller(ctx) {
   } = ctx;
 
   const el = {
-    chkToolbarChains: document.getElementById('chk-sb-chains'),
-    chkToolbarColliders: document.getElementById('chk-sb-colliders'),
 
     pipelineOverridesRow: document.getElementById('pipeline-overrides-row'),
     chkPipelineApplyOverrides: document.getElementById('chk-pipeline-apply-overrides'),
@@ -458,15 +466,13 @@ export function initPhase4Controller(ctx) {
     comparison.applySpringBoneOverlay(overlayState, 'both');
 
     if (el.chkShowChains) el.chkShowChains.checked = showChains;
-    if (el.chkToolbarChains) el.chkToolbarChains.checked = showChains;
     if (el.chkShowColliders) el.chkShowColliders.checked = showColliders;
-    if (el.chkToolbarColliders) el.chkToolbarColliders.checked = showColliders;
   }
   async function runCoreInspect({ silent = false } = {}) {
     const src = resolveModelSource();
     if (!src) {
       if (!silent) {
-        setStatus(el.statusLine, 'VRM / GLB / glTF JSON モデルを読み込んでください。', 'warn');
+        setStatus(el.statusLine, '先に VRM を開いてください。', 'warn');
       }
       return;
     }
@@ -476,8 +482,8 @@ export function initPhase4Controller(ctx) {
     refreshButtonsState();
     setStatus(
       el.statusLine,
-      `揺れものチェーン分類とボーン階層を解析中 (${src.label})... 3D 描画は継続します`,
-      'warn'
+      '揺れものを調べています',
+      'busy'
     );
 
     try {
@@ -510,27 +516,17 @@ export function initPhase4Controller(ctx) {
         selectedRootName = chains[0].rootBoneName;
       }
 
-      const byCatCount = {};
-      for (const ch of chains) {
-        const eff = getEffectiveCategoryForChain(ch);
-        byCatCount[eff] = (byCatCount[eff] || 0) + 1;
-      }
-      const catSummary = Object.entries(byCatCount)
-        .map(([k, v]) => `${getCategoryStyle(k).shortJa}:${v}`)
-        .join(' / ');
-
       setStatus(
         el.statusLine,
-        `解析完了 (${src.label}, ${res.execMs}ms, VRM ${res.vrmVersion}): ` +
-          `検出チェーン ${chains.length} 本 (${catSummary || '0本'}), ボーン ${inspectData.nodes.length} 個, コライダ ${inspectData.collidersCount} 個`,
-        'ok'
+        chains.length > 0 ? '' : '揺れものは見つかりませんでした。',
+        ''
       );
 
       renderAllPhase4UI();
     } catch (err) {
       setStatus(
         el.statusLine,
-        `SpringBone 解析エラー: ${err instanceof Error ? err.message : String(err)}`,
+        `揺れものを調べられませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     } finally {
@@ -542,7 +538,7 @@ export function initPhase4Controller(ctx) {
   async function runApplyOverridesInWorker() {
     const src = resolveModelSource();
     if (!src) {
-      setStatus(el.statusLine, 'VRM / GLB / glTF JSON モデルを読み込んでください。', 'warn');
+      setStatus(el.statusLine, '先に VRM を開いてください。', 'warn');
       return;
     }
     if (isBusy()) return;
@@ -550,7 +546,7 @@ export function initPhase4Controller(ctx) {
     const overridesObj = buildCurrentOverridesObject({ includeEmptySpringboneSection: true });
     const clientCheck = validateOverridesClient(overridesObj, presetsConfig);
     if (!clientCheck.valid) {
-      setStatus(el.statusLine, `上書き JSON 検証エラー: ${clientCheck.error}`, 'err');
+      setStatus(el.statusLine, `調整の内容に問題があります。${clientCheck.error}`, 'err');
       return;
     }
 
@@ -559,8 +555,8 @@ export function initPhase4Controller(ctx) {
     refreshButtonsState();
     setStatus(
       el.statusLine,
-      `上書き設定を適用して SpringBone を再生成・検証中 (${src.label})... 3D 描画は継続します`,
-      'warn'
+      '調整を反映しています',
+      'busy'
     );
 
     try {
@@ -604,31 +600,19 @@ export function initPhase4Controller(ctx) {
         });
       }
 
-      const s = sbReport?.summary || {};
-      const ovSum = sbReport?.overrides_applied?.summary || {};
-      const vOk = verifyReport?.summary?.ok;
-      const verifyTag = verifyReport
-        ? vOk
-          ? `Verify: OK (${verifyReport.summary.total_checks}チェック)`
-          : `Verify: ISSUE (破損参照 ${verifyReport.summary.total_broken_refs})`
-        : res.verifyError
-          ? `Verify失敗: ${res.verifyError}`
-          : 'Verify未実行';
-
       renderApplyReportBox(lastApplyResult);
 
       setStatus(
         el.statusLine,
-        `SpringBone 上書き適用完了 (${res.execMs}ms): 生成=${s.springs_generated ?? 0}本 / 合計=${s.springs_total_after ?? 0}本` +
-          ` (chain適用=${ovSum.chain_overrides_applied ?? 0}, 除外=${ovSum.chain_overrides_excluded ?? 0}, パラメータ上書き=${ovSum.preset_overrides_count ?? 0}) | ${verifyTag}`,
-        vOk === false ? 'warn' : 'ok'
+        res.verifyError ? `反映しましたが、参照の検証ができませんでした。${res.verifyError}` : '',
+        res.verifyError ? 'warn' : ''
       );
 
       syncAllViewportsOverlay();
     } catch (err) {
       setStatus(
         el.statusLine,
-        `SpringBone 上書き適用エラー: ${err instanceof Error ? err.message : String(err)}`,
+        `調整を反映できませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     } finally {
@@ -643,7 +627,7 @@ export function initPhase4Controller(ctx) {
 
     setBusy(true);
     refreshButtonsState();
-    setStatus(el.statusLine, '上書き設定の CLI 互換検証を実行中 (himorogi_overrides.py)...', 'warn');
+    setStatus(el.statusLine, '確かめています', 'busy');
 
     try {
       const res = await callWorker('validate-overrides', {
@@ -654,8 +638,8 @@ export function initPhase4Controller(ctx) {
       setStatus(
         el.statusLine,
         res.valid
-          ? `CLI 互換検証 OK (himorogi_overrides.py, ${res.execMs}ms) — CLI へそのまま戻して使用できます`
-          : `CLI 互換検証 NG (${res.execMs}ms): ${res.error}`,
+          ? 'この調整はコマンド版でも使えます。'
+          : `調整の内容に問題があります。${res.error}`,
         res.valid ? 'ok' : 'err'
       );
       return res;
@@ -663,7 +647,7 @@ export function initPhase4Controller(ctx) {
       const msg = err instanceof Error ? err.message : String(err);
       lastValidationReport = { valid: false, error: msg, reportText: `Error: ${msg}\n` };
       renderValidationResultBox(lastValidationReport);
-      setStatus(el.statusLine, `検証実行エラー: ${msg}`, 'err');
+      setStatus(el.statusLine, `確かめられませんでした。${msg}`, 'err');
       return lastValidationReport;
     } finally {
       setBusy(false);
@@ -679,7 +663,7 @@ export function initPhase4Controller(ctx) {
     triggerBlobDownload(blob, `${stem}_himorogi_overrides.json`);
     setStatus(
       el.statusLine,
-      `上書き JSON を書き出しました: ${stem}_himorogi_overrides.json (schema_version: 1 / himorogi_overrides 互換)`,
+      `${stem}_himorogi_overrides.json を保存しました。`,
       'ok'
     );
   }
@@ -688,9 +672,9 @@ export function initPhase4Controller(ctx) {
     const jsonStr = buildCurrentOverridesJsonString({ includeEmptySpringboneSection: true });
     try {
       await navigator.clipboard.writeText(jsonStr);
-      setStatus(el.statusLine, '上書き JSON をクリップボードにコピーしました。', 'ok');
+      setStatus(el.statusLine, 'コピーしました。', 'ok');
     } catch {
-      setStatus(el.statusLine, 'クリップボードコピーに失敗しました。「書き出し」から保存してください。', 'warn');
+      setStatus(el.statusLine, 'コピーできませんでした。「調整を保存」を使ってください。', 'warn');
     }
   }
 
@@ -703,7 +687,7 @@ export function initPhase4Controller(ctx) {
         reportText: `Source: ${sourceName}\nStatus: INVALID\nError: ${clientVal.error}\n`,
       };
       renderValidationResultBox(lastValidationReport);
-      setStatus(el.statusLine, `上書き JSON 読込エラー (${sourceName}): ${clientVal.error}`, 'err');
+      setStatus(el.statusLine, `${sourceName} を読み込めませんでした。${clientVal.error}`, 'err');
       return false;
     }
 
@@ -740,21 +724,16 @@ export function initPhase4Controller(ctx) {
     if (!isBusy()) {
       const pyVal = await runCliValidationInWorker(rawText);
       if (pyVal?.valid) {
-        const sum = summarizeOverrides(buildCurrentOverridesObject());
         setStatus(
           el.statusLine,
-          `上書き JSON を読み込み・CLI検証 OK (${sourceName}): ` +
-            `チェーン上書き=${sum.chainTotal}件 (付け替え:${sum.chainReassignCount}, 対象外:${sum.chainExcludeCount}) / ` +
-            `パラメータ=${sum.presetParamCount}項目 / 表情=${sum.expressionAdjustmentsCount}件 — ` +
-            `「上書きを適用して SpringBone 再生成」で VRM に反映できます`,
+          `${sourceName} を読み込みました。「調整を反映する」でモデルに入ります。`,
           'ok'
         );
       }
     } else {
-      const sum = summarizeOverrides(buildCurrentOverridesObject());
       setStatus(
         el.statusLine,
-        `上書き JSON を読み込みました (${sourceName}): チェーン=${sum.chainTotal}件 / パラメータ=${sum.presetParamCount}項目 / 表情=${sum.expressionAdjustmentsCount}件`,
+        `${sourceName} を読み込みました。「調整を反映する」でモデルに入ります。`,
         'ok'
       );
     }
@@ -769,7 +748,7 @@ export function initPhase4Controller(ctx) {
     } catch (err) {
       setStatus(
         el.statusLine,
-        `ファイル読込エラー (${file.name}): ${err instanceof Error ? err.message : String(err)}`,
+        `${file.name} を読み込めませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     }
@@ -909,7 +888,11 @@ export function initPhase4Controller(ctx) {
       },
     ];
 
+    // Kinds with nothing in them are left out; there is nothing to filter.
+    const isUsed = (id) => id === 'all' || id === activeCategoryFilter || (counts[id] || 0) > 0;
+    el.legendBar.hidden = inspectData.chains.length === 0;
     el.legendBar.innerHTML = items
+      .filter((it) => isUsed(it.id))
       .map(
         (it) =>
           `<button type="button" class="p4-legend-chip ${activeCategoryFilter === it.id ? 'active' : ''}" data-p4-cat-filter="${escapeHtml(it.id)}">` +
@@ -925,16 +908,14 @@ export function initPhase4Controller(ctx) {
     if (inspectData.vrmVersion === '0.x') {
       el.existingNotice.hidden = false;
       el.existingNotice.innerHTML =
-        '<strong>ℹ VRM 0.x モデルを検出:</strong> Himorogi コアの <code>convert_springbone</code> は VRM 1.0 (<code>VRMC_springBone</code>) 出力向けです。' +
-        '先に「パイプライン変換 (<code>vrm0-to-vrm1-full</code>)」または「個別段 (<code>version</code>)」で VRM 1.0 化した After モデルを対象にすると SpringBone 再生成をそのまま確認できます。';
+        'これは VRM 0.x です。先に「変換」の「VRM 0.x を 1.0 に」で変換すると、揺れものを編集できます。';
       return;
     }
     if (inspectData.existingSpringsCount > 0) {
       el.existingNotice.hidden = false;
       el.existingNotice.innerHTML =
-        `<strong>ℹ 既存 SpringBone 検出 (${inspectData.existingSpringsCount} 本):</strong> ` +
-        'Himorogi コア既定は既存スプリングを保護（<code>existing_spring_overlap</code> で上書きスキップ）します。' +
-        '既存スプリング付きモデル上で付け替え・対象外・パラメータ変更を After VRM へ反映したい場合は、右下の「既存 springs を置き換えて再生成」をチェックしてください（コライダは常に保護されます）。';
+        `このモデルには、はじめから揺れものが ${inspectData.existingSpringsCount} 本あります。` +
+        '調整を反映するときは「元からある揺れものを作り直す」を入れてください。';
       return;
     }
     el.existingNotice.hidden = true;
@@ -962,12 +943,12 @@ export function initPhase4Controller(ctx) {
       });
 
       if (el.treeCountBadge) {
-        el.treeCountBadge.textContent = `${filtered.length} / ${inspectData.chains.length} チェーン`;
+        el.treeCountBadge.textContent = `${filtered.length} 本`;
       }
 
       if (filtered.length === 0) {
         el.treeContainer.innerHTML =
-          '<div class="small muted-txt p4-empty-msg">揺れものチェーンがありません（モデル読込後に「揺れものチェーン分類を解析」を実行してください）。</div>';
+          '<p class="note">「揺れものを調べる」を押すと、ここに並びます。</p>';
         return;
       }
 
@@ -981,9 +962,7 @@ export function initPhase4Controller(ctx) {
             `<div class="p4-tree-row selectable ${isSel ? 'selected' : ''} ${eff === CHAIN_OVERRIDE_EXCLUDE ? 'excluded' : ''}" data-p4-select-root="${escapeHtml(ch.rootBoneName)}">` +
             `<span class="p4-color-dot" style="background:${escapeHtml(style.colorHex)}"></span>` +
             `<span class="p4-bone-name mono">${escapeHtml(ch.rootBoneName)}</span>` +
-            `<span class="p4-cat-pill" style="border-color:${escapeHtml(style.colorHex)};color:${escapeHtml(style.colorHex)}">${escapeHtml(style.shortJa)}</span>` +
-            (hasOv ? '<span class="p4-ov-tag">上書き</span>' : '') +
-            `<span class="p4-meta-mini mono">${ch.jointCount}j${ch.anchorHumanoidBone ? ` · ${escapeHtml(ch.anchorHumanoidBone)}` : ''}</span>` +
+            `<span class="muted">${escapeHtml(style.shortJa)}${hasOv ? '（変更）' : ''}</span>` +
             `</div>`
           );
         })
@@ -993,9 +972,9 @@ export function initPhase4Controller(ctx) {
 
     const nodes = inspectData.nodes || [];
     if (nodes.length === 0) {
-      if (el.treeCountBadge) el.treeCountBadge.textContent = '0 ノード';
+      if (el.treeCountBadge) el.treeCountBadge.textContent = '';
       el.treeContainer.innerHTML =
-        '<div class="small muted-txt p4-empty-msg">モデルを読み込むとボーン階層ツリーが表示されます。</div>';
+        '<p class="note">「揺れものを調べる」を押すと、ここに並びます。</p>';
       return;
     }
 
@@ -1075,14 +1054,14 @@ export function initPhase4Controller(ctx) {
         ? `<span class="p4-color-dot" style="background:${escapeHtml(style.colorHex)}"></span>`
         : '<span class="p4-tree-bullet">·</span>';
       const humBadge = n.humanoidBone
-        ? `<span class="p4-hum-tag">${escapeHtml(n.humanoidBone)}</span>`
+        ? `<span class="muted expert-only">${escapeHtml(n.humanoidBone)}</span>`
         : '';
       const catBadge = rootCh && style
-        ? `<span class="p4-cat-pill" style="border-color:${escapeHtml(style.colorHex)};color:${escapeHtml(style.colorHex)}">${escapeHtml(style.shortJa)} (${rootCh.jointCount}j)</span>`
+        ? `<span class="muted">${escapeHtml(style.shortJa)}</span>`
         : !memCh && overridesState.chainOverrides[n.name] && style
-          ? `<span class="p4-cat-pill" style="border-color:${escapeHtml(style.colorHex)};color:${escapeHtml(style.colorHex)}">${escapeHtml(style.shortJa)}</span>`
+          ? `<span class="muted">${escapeHtml(style.shortJa)}</span>`
           : '';
-      const ovTag = hasOv ? '<span class="p4-ov-tag">上書き</span>' : '';
+      const ovTag = hasOv ? '<span class="muted">変更</span>' : '';
 
       const rowCls = [
         'p4-tree-row',
@@ -1116,13 +1095,13 @@ export function initPhase4Controller(ctx) {
     }
 
     if (el.treeCountBadge) {
-      el.treeCountBadge.textContent = `${rowsHtml.length} ノード表示 / チェーン ${inspectData.chains.length} 本`;
+      el.treeCountBadge.textContent = `${inspectData.chains.length} 本`;
     }
 
     el.treeContainer.innerHTML =
       rowsHtml.length > 0
         ? rowsHtml.join('')
-        : '<div class="small muted-txt p4-empty-msg">検索条件に一致するボーンがありません。</div>';
+        : '<p class="note">見つかりませんでした。</p>';
   }
 
   function renderSelectedChainInspector() {
@@ -1132,7 +1111,7 @@ export function initPhase4Controller(ctx) {
     const currentOv = selectedRootName ? overridesState.chainOverrides[selectedRootName] || null : null;
 
     if (!selectedRootName) {
-      el.selectedSummary.innerHTML = '<span class="muted-txt">チェーン未選択 — 3D 画面のチェーンをクリックするか、左のボーン階層ツリーから選択してください。</span>';
+      el.selectedSummary.innerHTML = '<span class="note">上の一覧か、色分けしたモデルの上で選んでください。</span>';
       el.selectedDetail.innerHTML = '';
       updateCategoryButtonsActive(null, false);
       return;
@@ -1144,26 +1123,25 @@ export function initPhase4Controller(ctx) {
 
     el.selectedSummary.innerHTML =
       `<span class="p4-color-dot lg" style="background:${escapeHtml(style.colorHex)}"></span>` +
-      `<strong class="mono">${escapeHtml(selectedRootName)}</strong>` +
-      `<span class="p4-cat-pill" style="border-color:${escapeHtml(style.colorHex)};color:${escapeHtml(style.colorHex)}">${escapeHtml(style.labelJa)}</span>` +
-      (currentOv ? '<span class="p4-ov-tag">上書き指定中</span>' : '<span class="badge">自動判定</span>');
+      `<strong>${escapeHtml(selectedRootName)}</strong>` +
+      `<span class="muted">${escapeHtml(plainLabel(style.labelJa))}（${currentOv ? '変更' : '自動'}）</span>`;
 
     if (chain) {
       const lenStr = chain.chainLengthM != null ? `${chain.chainLengthM}m (${chain.lengthTier || '-'})` : '-';
       const nodesPreview = (chain.nodeNames || []).slice(0, 6).join(' → ') +
         ((chain.nodeNames?.length || 0) > 6 ? ` ... (全${chain.nodeNames.length}節)` : '');
       el.selectedDetail.innerHTML =
-        `<div class="p4-detail-grid small mono">` +
+        `<div class="expert-only">` +
         `<div>アンカー: <strong>${escapeHtml(chain.anchorHumanoidBone || 'なし')}</strong></div>` +
         `<div>ジョイント数: <strong>${chain.jointCount}</strong> / 長さ: <strong>${escapeHtml(lenStr)}</strong></div>` +
         `<div>自動分類: <strong>${escapeHtml(autoStyle ? autoStyle.labelJa : '未分類')}</strong> (${escapeHtml(chain.matchMethod || '-')})</div>` +
         `<div>種別: <strong>${escapeHtml(chain.source)}</strong></div>` +
-        `</div>` +
-        `<div class="small mono muted-txt">ボーン列: ${escapeHtml(nodesPreview)}</div>` +
-        (chain.rationale ? `<div class="small muted-txt">${escapeHtml(chain.rationale)}</div>` : '');
+        `<div>ボーン: ${escapeHtml(nodesPreview)}</div>` +
+        (chain.rationale ? `<div>${escapeHtml(chain.rationale)}</div>` : '') +
+        `</div>`;
     } else {
       el.selectedDetail.innerHTML =
-        '<div class="small muted-txt">ボーン階層ツリーから選択された候補ルートボーンです。カテゴリを指定すると <code>springbone.chain_overrides</code> で強制分類対象にできます。</div>';
+        '揺れものと判定されなかった骨です。種類を選ぶと揺れるようになります。';
     }
 
     updateCategoryButtonsActive(effCat, Boolean(currentOv));
@@ -1191,7 +1169,7 @@ export function initPhase4Controller(ctx) {
     const entries = Object.entries(overridesState.chainOverrides).sort((a, b) => a[0].localeCompare(b[0]));
     if (entries.length === 0) {
       el.chainOverridesChips.innerHTML =
-        '<span class="small muted-txt">チェーン付け替え・対象外指定はまだありません（<code>springbone.chain_overrides</code> 空）。</span>';
+'';
       return;
     }
     el.chainOverridesChips.innerHTML = entries
@@ -1201,9 +1179,9 @@ export function initPhase4Controller(ctx) {
           `<span class="p4-ov-chip">` +
           `<button type="button" class="p4-ov-chip-sel" data-p4-chip-select="${escapeHtml(bn)}">` +
           `<span class="p4-color-dot" style="background:${escapeHtml(st.colorHex)}"></span>` +
-          `<span class="mono">${escapeHtml(bn)}</span> → <strong>${escapeHtml(st.shortJa)}</strong>` +
+          `${escapeHtml(bn)}: ${escapeHtml(st.shortJa)}` +
           `</button>` +
-          `<button type="button" class="p4-ov-chip-del" data-p4-chip-remove="${escapeHtml(bn)}" title="上書き解除">×</button>` +
+          `<button type="button" class="p4-ov-chip-del" data-p4-chip-remove="${escapeHtml(bn)}" aria-label="${escapeHtml(bn)} の変更を取り消す">×</button>` +
           `</span>`
         );
       })
@@ -1230,17 +1208,11 @@ export function initPhase4Controller(ctx) {
       const isOverridden = curOv[spec.key] !== undefined;
       const val = isOverridden ? Number(curOv[spec.key]) : defVal;
       return (
-        `<div class="p4-slider-row ${isOverridden ? 'overridden' : ''}" data-p4-param-row="${spec.key}">` +
-        `<div class="p4-slider-label">` +
-        `<span>${escapeHtml(spec.labelJa)}</span>` +
-        `<span class="mono small muted-txt">既定: ${defVal.toFixed(spec.digits)} [${lo}–${hi}]</span>` +
-        `</div>` +
-        `<div class="p4-slider-inputs">` +
+        `<label class="slider with-number ${isOverridden ? 'overridden' : ''}" data-p4-param-row="${spec.key}" title="${escapeHtml(spec.key)}、元の値 ${defVal.toFixed(spec.digits)}">` +
+        `<span>${escapeHtml(plainLabel(spec.labelJa))}</span>` +
         `<input type="range" data-p4-param-slider="${spec.key}" min="${lo}" max="${hi}" step="${spec.step}" value="${val}" />` +
-        `<input type="number" class="p4-num-input mono" data-p4-param-num="${spec.key}" min="${lo}" max="${hi}" step="${spec.step}" value="${val.toFixed(spec.digits)}" />` +
-        `<span class="p4-ov-mark mono small" data-p4-param-tag="${spec.key}">${isOverridden ? '上書き' : '既定'}</span>` +
-        `</div>` +
-        `</div>`
+        `<input type="number" aria-label="${escapeHtml(plainLabel(spec.labelJa))}の数値" data-p4-param-num="${spec.key}" min="${lo}" max="${hi}" step="${spec.step}" value="${val.toFixed(spec.digits)}" />` +
+        `</label>`
       );
     }).join('');
   }
@@ -1253,11 +1225,9 @@ export function initPhase4Controller(ctx) {
     const row = el.paramSlidersHost.querySelector(`[data-p4-param-row="${paramKey}"]`);
     const slider = el.paramSlidersHost.querySelector(`[data-p4-param-slider="${paramKey}"]`);
     const num = el.paramSlidersHost.querySelector(`[data-p4-param-num="${paramKey}"]`);
-    const tag = el.paramSlidersHost.querySelector(`[data-p4-param-tag="${paramKey}"]`);
     if (row) row.classList.toggle('overridden', isOverridden);
     if (slider && Number(slider.value) !== val) slider.value = String(val);
     if (num && document.activeElement !== num) num.value = val.toFixed(spec.digits);
-    if (tag) tag.textContent = isOverridden ? '上書き' : '既定';
   }
 
   function renderOverridesJsonPreview() {
@@ -1268,8 +1238,7 @@ export function initPhase4Controller(ctx) {
     }
     if (el.overridesSummaryBadge) {
       el.overridesSummaryBadge.textContent =
-        `チェーン:${sum.chainTotal} / パラメータ:${sum.presetParamCount} / 表情:${sum.expressionAdjustmentsCount}`;
-      el.overridesSummaryBadge.className = sum.hasAny ? 'badge warn' : 'badge';
+        sum.hasAny ? describeOverrides(sum) : 'まだ何も調整していません。';
     }
   }
 
@@ -1280,7 +1249,7 @@ export function initPhase4Controller(ctx) {
     el.pipelineOverridesRow.hidden = !sum.hasAny;
     if (el.pipelineOverridesBadge) {
       el.pipelineOverridesBadge.textContent =
-        `上書き設定あり: チェーン ${sum.chainTotal}件 / パラメータ ${sum.presetParamCount}項目 / 表情 ${sum.expressionAdjustmentsCount}件（ZIPに himorogi_overrides.json 同梱）`;
+        describeOverrides(sum);
     }
   }
 
@@ -1300,32 +1269,30 @@ export function initPhase4Controller(ctx) {
       .map(
         (r) =>
           `<li><span class="mono">${escapeHtml(r.bone_name)}</span> → <strong>${escapeHtml(r.target)}</strong> ` +
-          `<span class="badge ${r.status === 'applied' ? 'ok' : r.status === 'excluded' ? 'warn' : ''}">${escapeHtml(r.status_label_ja || r.status)}</span> ` +
-          `<span class="small muted-txt">${escapeHtml(r.reason || '')}</span></li>`
+          `${escapeHtml(r.status_label_ja || r.status)} <span class="muted">${escapeHtml(r.reason || '')}</span></li>`
       )
       .join('');
 
     const clampRows = clampedRecs
       .map(
         (c) =>
-          `<li class="small">⚠ ${escapeHtml(c.category)}.${escapeHtml(c.parameter)}: ${c.requested} → ${c.after} (bounds ${JSON.stringify(c.bounds)})</li>`
+          `<li>${escapeHtml(c.category)} の ${escapeHtml(c.parameter)} は範囲の外だったので、${c.requested} を ${c.after} にしました。</li>`
       )
       .join('');
 
     el.applyReportBox.innerHTML =
-      `<div class="p4-apply-card">` +
-      `<div class="p4-apply-head">` +
-      `<strong>再生成レポート (${res.execMs}ms)</strong>` +
-      `<span class="badge ${vSum?.ok === false ? 'err' : 'ok'}">${vSum ? (vSum.ok ? 'Verify OK' : `Verify ISSUE (${vSum.total_broken_refs})`) : 'Verify未実行'}</span>` +
-      `</div>` +
-      `<div class="mono small">生成スプリング: ${s.springs_generated ?? 0}本 / 既存維持: ${s.springs_existing_before ?? 0}本 / 合計: ${s.springs_total_after ?? 0}本 / ジョイント生成: ${s.joints_generated ?? 0}` +
-      (res.replacedExistingSprings > 0 ? ` / 置換クリア済既存: ${res.replacedExistingSprings}本` : '') +
-      `</div>` +
-      (chainRows ? `<ul class="p4-rec-list">${chainRows}</ul>` : '') +
-      (clampRows ? `<ul class="p4-rec-list">${clampRows}</ul>` : '') +
-      `<details class="p4-details-inline"><summary class="small">convert_springbone テキストレポート全文</summary>` +
-      `<pre class="p3-json-preview">${escapeHtml(res.springboneReportText || '')}</pre></details>` +
-      `</div>`;
+      `<div class="alert ${vSum?.ok === false ? 'err' : 'ok'}">` +
+      `<strong>${vSum?.ok === false ? '反映しましたが、壊れた参照があります' : '反映しました'}</strong>` +
+      `<p>揺れものを ${s.springs_generated ?? 0} 本作りました。モデル全体では ${s.springs_total_after ?? 0} 本です。` +
+      (vSum?.ok === false ? `壊れた参照は ${vSum.total_broken_refs} 件です。` : '') +
+      `</p></div>` +
+      (Number(s.springs_generated || 0) === 0 && Number(s.springs_existing_before || 0) > 0
+        ? '<p class="note">元からある揺れものを残したので、新しくは作られていません。作り直すには上の項目を入れてください。</p>'
+        : '') +
+      (chainRows ? `<ul>${chainRows}</ul>` : '') +
+      (clampRows ? `<ul>${clampRows}</ul>` : '') +
+      `<details class="raw expert-only"><summary>レポート全文</summary>` +
+      `<pre class="code-pre">${escapeHtml(res.springboneReportText || '')}</pre></details>`;
   }
 
   function renderValidationResultBox(res) {
@@ -1334,15 +1301,10 @@ export function initPhase4Controller(ctx) {
       el.validationResultBox.innerHTML = '';
       return;
     }
-    const badgeCls = res.valid ? 'ok' : 'err';
-    const label = res.valid ? 'VALID (CLI himorogi_overrides.py 準拠)' : 'INVALID';
     el.validationResultBox.innerHTML =
-      `<div class="p4-val-card ${badgeCls}">` +
-      `<div class="p4-apply-head"><span class="badge ${badgeCls}">${label}</span>` +
-      (res.execMs != null ? `<span class="mono small muted-txt">${res.execMs}ms</span>` : '') +
-      `</div>` +
-      `<pre class="p3-json-preview">${escapeHtml(res.reportText || res.error || '')}</pre>` +
-      `</div>`;
+      (res.valid ? '' : `<div class="alert err">${escapeHtml(res.error || '読み込めない内容です。')}</div>`) +
+      `<details class="raw expert-only"><summary>検証の全文</summary>` +
+      `<pre class="code-pre">${escapeHtml(res.reportText || res.error || '')}</pre></details>`;
   }
 
   function renderAllPhase4UI() {
@@ -1370,7 +1332,7 @@ export function initPhase4Controller(ctx) {
     }
     if (el.selectParamCategory) {
       el.selectParamCategory.innerHTML = SPRINGBONE_CATEGORIES.map(
-        (c) => `<option value="${c.id}">${escapeHtml(c.labelJa)}</option>`
+        (c) => `<option value="${c.id}">${escapeHtml(plainLabel(c.labelJa))}</option>`
       ).join('');
       el.selectParamCategory.value = selectedParamCategory;
     }
@@ -1387,14 +1349,14 @@ export function initPhase4Controller(ctx) {
     syncAllViewportsOverlay();
   }
 
-  comparison.setSpringBonePickHandler((hit, paneId) => {
+  comparison.setSpringBonePickHandler((hit) => {
     if (!hit?.rootBoneName) return;
     selectChainByRootName(hit.rootBoneName, { scrollIntoTree: true, activateTab: false });
     const ch = inspectData.chainByRoot.get(hit.rootBoneName);
     const eff = ch ? getEffectiveCategoryForChain(ch) : overridesState.chainOverrides[hit.rootBoneName] || 'unclassified';
     setStatus(
       el.statusLine,
-      `3D 画面 (${paneId === 'right' ? 'After' : 'Before'}) からチェーン選択: ${hit.rootBoneName} [${getCategoryStyle(eff).labelJa}]`,
+      `${hit.rootBoneName}（${plainLabel(getCategoryStyle(eff).labelJa)}）を選びました。`,
       'ok'
     );
   });
@@ -1402,14 +1364,8 @@ export function initPhase4Controller(ctx) {
   if (el.chkShowChains) {
     el.chkShowChains.addEventListener('change', () => setShowChains(el.chkShowChains.checked, true));
   }
-  if (el.chkToolbarChains) {
-    el.chkToolbarChains.addEventListener('change', () => setShowChains(el.chkToolbarChains.checked, true));
-  }
   if (el.chkShowColliders) {
     el.chkShowColliders.addEventListener('change', () => setShowColliders(el.chkShowColliders.checked));
-  }
-  if (el.chkToolbarColliders) {
-    el.chkToolbarColliders.addEventListener('change', () => setShowColliders(el.chkToolbarColliders.checked));
   }
 
   if (el.selectSource) {
@@ -1576,7 +1532,7 @@ export function initPhase4Controller(ctx) {
       renderValidationResultBox(null);
       renderAllPhase4UI();
       notifyOverridesUpdated();
-      setStatus(el.statusLine, 'すべての上書き設定（SpringBone + 表情手調整）をクリアしました。', '');
+      setStatus(el.statusLine, '揺れものと表情の調整をすべて消しました。', '');
     });
   }
 

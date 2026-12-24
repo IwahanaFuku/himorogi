@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "source_shader": "UTS2",
+  "source_shader_variants": [],
   "target_shader": "MToon",
   "target_spec": "VRMC_materials_mtoon",
   "description": "Conversion rules from Unity-Chan Toon Shader 2 (UTS2) to MToon (glTF 2.0 / VRMC_materials_mtoon). Only properties with verified public names and clear 1-to-1 semantics are included; unmapped properties are handled by the engine.",
@@ -17,7 +18,10 @@
       "transform": "color",
       "params": {
         "output_channels": 4,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "UTS2 primary RGBA base color (_BaseColor) clamped to glTF baseColorFactor RGBA [0.0, 1.0], preserving color and alpha."
@@ -54,7 +58,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "UTS2 1st shadow RGBA color (_1st_ShadeColor) converted to VRMC_materials_mtoon shadeColorFactor RGB [0.0, 1.0] (alpha dropped)."
@@ -77,7 +84,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "UTS2 HDR RGBA emissive tint (_Emissive_Color) converted to glTF emissiveFactor RGB [0.0, 1.0] (alpha dropped, HDR clamped)."
@@ -100,7 +110,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "UTS2 outline RGBA color (_Outline_Color) converted to VRMC_materials_mtoon outlineColorFactor RGB [0.0, 1.0] (alpha dropped)."
@@ -123,7 +136,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "UTS2 MatCap RGBA tint (_MatCapColor) converted to VRMC_materials_mtoon matcapFactor RGB [0.0, 1.0] (alpha dropped)."

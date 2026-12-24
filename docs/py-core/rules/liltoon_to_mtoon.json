@@ -1,9 +1,399 @@
 {
   "schema_version": 1,
   "source_shader": "lilToon",
+  "source_shader_variants": [
+    {
+      "shader": "_lil/lilToonMulti",
+      "description": "lilToon multi-feature generated variant with runtime outline and transparency toggles.",
+      "dropped_properties": [
+        {
+          "source": "_UseOutline",
+          "reason": "_lil/lilToonMulti: lilToonMulti runtime outline pass toggle (_UseOutline) has no direct MToon equivalent; _OutlineWidth and _OutlineColor are still converted when present."
+        },
+        {
+          "source": "_TransparentMode",
+          "reason": "_lil/lilToonMulti: lilToon rendering/transparency mode selector (_TransparentMode) is not mapped to glTF/MToon alphaMode by the base lilToon rule set."
+        },
+        {
+          "source": "_SrcBlend",
+          "reason": "_lil/lilToonMulti: Unity source blend factor (_SrcBlend) used for transparency has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_DstBlend",
+          "reason": "_lil/lilToonMulti: Unity destination blend factor (_DstBlend) used for transparency has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_SrcBlendAlpha",
+          "reason": "_lil/lilToonMulti: Unity alpha source blend factor (_SrcBlendAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_DstBlendAlpha",
+          "reason": "_lil/lilToonMulti: Unity alpha destination blend factor (_DstBlendAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_BlendOp",
+          "reason": "_lil/lilToonMulti: Unity blend operation (_BlendOp) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_BlendOpAlpha",
+          "reason": "_lil/lilToonMulti: Unity alpha blend operation (_BlendOpAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_ZWrite",
+          "reason": "_lil/lilToonMulti: Unity depth-write state (_ZWrite) is governed by glTF alphaMode rather than a shader property."
+        },
+        {
+          "source": "_ZTest",
+          "reason": "_lil/lilToonMulti: Unity depth-test state (_ZTest) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreSrcBlend",
+          "reason": "_lil/lilToonMulti: lilToon transparent pre-pass source blend (_PreSrcBlend) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreDstBlend",
+          "reason": "_lil/lilToonMulti: lilToon transparent pre-pass destination blend (_PreDstBlend) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreZWrite",
+          "reason": "_lil/lilToonMulti: lilToon transparent pre-pass depth-write (_PreZWrite) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_AlphaMaskMode",
+          "reason": "_lil/lilToonMulti: lilToon separate alpha mask mode (_AlphaMaskMode) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMask",
+          "reason": "_lil/lilToonMulti: lilToon separate alpha mask texture (_AlphaMask) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMaskScale",
+          "reason": "_lil/lilToonMulti: lilToon alpha mask scale (_AlphaMaskScale) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMaskValue",
+          "reason": "_lil/lilToonMulti: lilToon alpha mask value offset (_AlphaMaskValue) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_UseDither",
+          "reason": "_lil/lilToonMulti: lilToon dithered transparency toggle (_UseDither) has no equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_DitherMaxValue",
+          "reason": "_lil/lilToonMulti: lilToon dither transparency threshold (_DitherMaxValue) has no equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_OutlineTex",
+          "reason": "_lil/lilToonMulti: lilToon outline color texture (_OutlineTex) has no equivalent in VRMC_materials_mtoon (only outlineColorFactor is supported)."
+        },
+        {
+          "source": "_OutlineWidthMask",
+          "reason": "_lil/lilToonMulti: lilToon outline width mask texture (_OutlineWidthMask) is not mapped by the base lilToon rule set."
+        },
+        {
+          "source": "_OutlineFixWidth",
+          "reason": "_lil/lilToonMulti: lilToon distance-corrected outline width (_OutlineFixWidth) has no direct equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineVertexR2Width",
+          "reason": "_lil/lilToonMulti: lilToon vertex-channel outline width mode (_OutlineVertexR2Width) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineDeleteMesh",
+          "reason": "_lil/lilToonMulti: lilToon outline mesh deletion flag (_OutlineDeleteMesh) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineEnableLighting",
+          "reason": "_lil/lilToonMulti: lilToon outline lighting influence (_OutlineEnableLighting) is not mapped by the base lilToon rule set."
+        },
+        {
+          "source": "_OutlineLitColor",
+          "reason": "_lil/lilToonMulti: lilToon outline lit color override (_OutlineLitColor) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineShadeMix",
+          "reason": "_lil/lilToonMulti: lilToon outline shade mix (_OutlineShadeMix) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineCull",
+          "reason": "_lil/lilToonMulti: lilToon outline pass cull mode (_OutlineCull) is managed internally by MToon."
+        },
+        {
+          "source": "_OutlineZWrite",
+          "reason": "_lil/lilToonMulti: lilToon outline pass depth-write state (_OutlineZWrite) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineZTest",
+          "reason": "_lil/lilToonMulti: lilToon outline pass depth-test state (_OutlineZTest) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineStencilRef",
+          "reason": "_lil/lilToonMulti: lilToon outline pass stencil reference (_OutlineStencilRef) has no equivalent in VRMC_materials_mtoon."
+        }
+      ]
+    },
+    {
+      "shader": "Hidden/lilToonOutline",
+      "description": "lilToon generated opaque outline variant.",
+      "dropped_properties": [
+        {
+          "source": "_OutlineTex",
+          "reason": "Hidden/lilToonOutline: lilToon outline color texture (_OutlineTex) has no equivalent in VRMC_materials_mtoon (only outlineColorFactor is supported)."
+        },
+        {
+          "source": "_OutlineWidthMask",
+          "reason": "Hidden/lilToonOutline: lilToon outline width mask texture (_OutlineWidthMask) is not mapped by the base lilToon rule set."
+        },
+        {
+          "source": "_OutlineFixWidth",
+          "reason": "Hidden/lilToonOutline: lilToon distance-corrected outline width (_OutlineFixWidth) has no direct equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineVertexR2Width",
+          "reason": "Hidden/lilToonOutline: lilToon vertex-channel outline width mode (_OutlineVertexR2Width) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineDeleteMesh",
+          "reason": "Hidden/lilToonOutline: lilToon outline mesh deletion flag (_OutlineDeleteMesh) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineEnableLighting",
+          "reason": "Hidden/lilToonOutline: lilToon outline lighting influence (_OutlineEnableLighting) is not mapped by the base lilToon rule set."
+        },
+        {
+          "source": "_OutlineLitColor",
+          "reason": "Hidden/lilToonOutline: lilToon outline lit color override (_OutlineLitColor) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineShadeMix",
+          "reason": "Hidden/lilToonOutline: lilToon outline shade mix (_OutlineShadeMix) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineCull",
+          "reason": "Hidden/lilToonOutline: lilToon outline pass cull mode (_OutlineCull) is managed internally by MToon."
+        },
+        {
+          "source": "_OutlineZWrite",
+          "reason": "Hidden/lilToonOutline: lilToon outline pass depth-write state (_OutlineZWrite) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineZTest",
+          "reason": "Hidden/lilToonOutline: lilToon outline pass depth-test state (_OutlineZTest) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineStencilRef",
+          "reason": "Hidden/lilToonOutline: lilToon outline pass stencil reference (_OutlineStencilRef) has no equivalent in VRMC_materials_mtoon."
+        }
+      ]
+    },
+    {
+      "shader": "Hidden/lilToonTransparent",
+      "description": "lilToon generated transparent variant.",
+      "dropped_properties": [
+        {
+          "source": "_TransparentMode",
+          "reason": "Hidden/lilToonTransparent: lilToon rendering/transparency mode selector (_TransparentMode) is not mapped to glTF/MToon alphaMode by the base lilToon rule set."
+        },
+        {
+          "source": "_SrcBlend",
+          "reason": "Hidden/lilToonTransparent: Unity source blend factor (_SrcBlend) used for transparency has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_DstBlend",
+          "reason": "Hidden/lilToonTransparent: Unity destination blend factor (_DstBlend) used for transparency has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_SrcBlendAlpha",
+          "reason": "Hidden/lilToonTransparent: Unity alpha source blend factor (_SrcBlendAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_DstBlendAlpha",
+          "reason": "Hidden/lilToonTransparent: Unity alpha destination blend factor (_DstBlendAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_BlendOp",
+          "reason": "Hidden/lilToonTransparent: Unity blend operation (_BlendOp) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_BlendOpAlpha",
+          "reason": "Hidden/lilToonTransparent: Unity alpha blend operation (_BlendOpAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_ZWrite",
+          "reason": "Hidden/lilToonTransparent: Unity depth-write state (_ZWrite) is governed by glTF alphaMode rather than a shader property."
+        },
+        {
+          "source": "_ZTest",
+          "reason": "Hidden/lilToonTransparent: Unity depth-test state (_ZTest) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreSrcBlend",
+          "reason": "Hidden/lilToonTransparent: lilToon transparent pre-pass source blend (_PreSrcBlend) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreDstBlend",
+          "reason": "Hidden/lilToonTransparent: lilToon transparent pre-pass destination blend (_PreDstBlend) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreZWrite",
+          "reason": "Hidden/lilToonTransparent: lilToon transparent pre-pass depth-write (_PreZWrite) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_AlphaMaskMode",
+          "reason": "Hidden/lilToonTransparent: lilToon separate alpha mask mode (_AlphaMaskMode) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMask",
+          "reason": "Hidden/lilToonTransparent: lilToon separate alpha mask texture (_AlphaMask) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMaskScale",
+          "reason": "Hidden/lilToonTransparent: lilToon alpha mask scale (_AlphaMaskScale) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMaskValue",
+          "reason": "Hidden/lilToonTransparent: lilToon alpha mask value offset (_AlphaMaskValue) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_UseDither",
+          "reason": "Hidden/lilToonTransparent: lilToon dithered transparency toggle (_UseDither) has no equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_DitherMaxValue",
+          "reason": "Hidden/lilToonTransparent: lilToon dither transparency threshold (_DitherMaxValue) has no equivalent in standard MToon / VRM."
+        }
+      ]
+    },
+    {
+      "shader": "Hidden/lilToonTransparentOutline",
+      "description": "lilToon generated transparent + outline variant.",
+      "dropped_properties": [
+        {
+          "source": "_TransparentMode",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon rendering/transparency mode selector (_TransparentMode) is not mapped to glTF/MToon alphaMode by the base lilToon rule set."
+        },
+        {
+          "source": "_SrcBlend",
+          "reason": "Hidden/lilToonTransparentOutline: Unity source blend factor (_SrcBlend) used for transparency has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_DstBlend",
+          "reason": "Hidden/lilToonTransparentOutline: Unity destination blend factor (_DstBlend) used for transparency has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_SrcBlendAlpha",
+          "reason": "Hidden/lilToonTransparentOutline: Unity alpha source blend factor (_SrcBlendAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_DstBlendAlpha",
+          "reason": "Hidden/lilToonTransparentOutline: Unity alpha destination blend factor (_DstBlendAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_BlendOp",
+          "reason": "Hidden/lilToonTransparentOutline: Unity blend operation (_BlendOp) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_BlendOpAlpha",
+          "reason": "Hidden/lilToonTransparentOutline: Unity alpha blend operation (_BlendOpAlpha) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_ZWrite",
+          "reason": "Hidden/lilToonTransparentOutline: Unity depth-write state (_ZWrite) is governed by glTF alphaMode rather than a shader property."
+        },
+        {
+          "source": "_ZTest",
+          "reason": "Hidden/lilToonTransparentOutline: Unity depth-test state (_ZTest) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreSrcBlend",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon transparent pre-pass source blend (_PreSrcBlend) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreDstBlend",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon transparent pre-pass destination blend (_PreDstBlend) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_PreZWrite",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon transparent pre-pass depth-write (_PreZWrite) has no equivalent in glTF 2.0 / VRMC_materials_mtoon."
+        },
+        {
+          "source": "_AlphaMaskMode",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon separate alpha mask mode (_AlphaMaskMode) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMask",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon separate alpha mask texture (_AlphaMask) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMaskScale",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon alpha mask scale (_AlphaMaskScale) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_AlphaMaskValue",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon alpha mask value offset (_AlphaMaskValue) has no direct equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_UseDither",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon dithered transparency toggle (_UseDither) has no equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_DitherMaxValue",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon dither transparency threshold (_DitherMaxValue) has no equivalent in standard MToon / VRM."
+        },
+        {
+          "source": "_OutlineTex",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline color texture (_OutlineTex) has no equivalent in VRMC_materials_mtoon (only outlineColorFactor is supported)."
+        },
+        {
+          "source": "_OutlineWidthMask",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline width mask texture (_OutlineWidthMask) is not mapped by the base lilToon rule set."
+        },
+        {
+          "source": "_OutlineFixWidth",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon distance-corrected outline width (_OutlineFixWidth) has no direct equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineVertexR2Width",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon vertex-channel outline width mode (_OutlineVertexR2Width) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineDeleteMesh",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline mesh deletion flag (_OutlineDeleteMesh) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineEnableLighting",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline lighting influence (_OutlineEnableLighting) is not mapped by the base lilToon rule set."
+        },
+        {
+          "source": "_OutlineLitColor",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline lit color override (_OutlineLitColor) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineShadeMix",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline shade mix (_OutlineShadeMix) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineCull",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline pass cull mode (_OutlineCull) is managed internally by MToon."
+        },
+        {
+          "source": "_OutlineZWrite",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline pass depth-write state (_OutlineZWrite) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineZTest",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline pass depth-test state (_OutlineZTest) has no equivalent in VRMC_materials_mtoon."
+        },
+        {
+          "source": "_OutlineStencilRef",
+          "reason": "Hidden/lilToonTransparentOutline: lilToon outline pass stencil reference (_OutlineStencilRef) has no equivalent in VRMC_materials_mtoon."
+        }
+      ]
+    }
+  ],
   "target_shader": "MToon",
   "target_spec": "VRMC_materials_mtoon",
-  "description": "Minimal conversion rules from lilToon to MToon (glTF 2.0 / VRMC_materials_mtoon). Only properties with verified public names and semantics are included.",
+  "description": "Minimal conversion rules from lilToon (including generated variants _lil/lilToonMulti, Hidden/lilToonOutline, Hidden/lilToonTransparent, and Hidden/lilToonTransparentOutline) to MToon (glTF 2.0 / VRMC_materials_mtoon). Only properties with verified public names and semantics are included.",
   "rules": [
     {
       "source": "_MainTex",
@@ -17,7 +407,10 @@
       "transform": "color",
       "params": {
         "output_channels": 4,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "lilToon [lilHDR] RGBA tint color clamped to glTF baseColorFactor RGBA [0.0, 1.0]."
@@ -54,7 +447,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "lilToon 1st shadow RGBA color converted to VRMC_materials_mtoon shadeColorFactor RGB [0.0, 1.0] (alpha dropped)."
@@ -77,7 +473,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "lilToon HDR RGBA emission color converted to glTF emissiveFactor RGB [0.0, 1.0] (alpha dropped, HDR clamped)."
@@ -100,7 +499,10 @@
       "transform": "color",
       "params": {
         "output_channels": 3,
-        "clamp": [0.0, 1.0],
+        "clamp": [
+          0.0,
+          1.0
+        ],
         "srgb_to_linear": false
       },
       "note": "lilToon RGBA outline color converted to VRMC_materials_mtoon outlineColorFactor RGB [0.0, 1.0] (alpha dropped)."

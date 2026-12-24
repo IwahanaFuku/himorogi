@@ -11,6 +11,8 @@
  *  - Render PMX terms gate verdict, reason_code, grounds, and extracted records.
  */
 
+import { checkFinding, checkTitle, isSuccess, secondsText, stageLabel } from './labels.js';
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -32,35 +34,22 @@ function summarizeItem(item) {
     return String(item);
   }
   if (typeof item === 'object') {
-    const preferredKeys = [
-      'id',
-      'name',
-      'preset',
-      'material_name',
-      'material',
-      'bone',
-      'bone_name',
-      'chain_name',
-      'category',
-      'path',
-      'property',
-      'source_property',
-      'target_property',
-      'status',
-      'severity',
-      'reason',
-      'message',
-      'description',
+    const nameKeys = [
+      'name', 'preset', 'material_name', 'material', 'bone', 'bone_name', 'chain_name', 'root_name',
+      'morph_name', 'node_name', 'source_path', 'property', 'source_property', 'target_property',
+      'status_label_ja', 'exclusion_label_ja', 'recommended_preset',
     ];
+    const reasonKeys = ['reason_detail', 'detail', 'message', 'description', 'reason'];
+    const values = nameKeys.map((k) => item[k]);
+    values.push(reasonKeys.map((k) => item[k]).find(Boolean));
     const parts = [];
-    for (const k of preferredKeys) {
-      if (item[k] !== undefined && item[k] !== null && item[k] !== '') {
-        const val = typeof item[k] === 'object' ? JSON.stringify(item[k]) : String(item[k]);
-        parts.push(`${k}=${val}`);
-      }
+    for (const val of values) {
+      if (val === undefined || val === null || val === '') continue;
+      const text = typeof val === 'object' ? JSON.stringify(val) : String(val);
+      if (!parts.includes(text)) parts.push(text);
     }
     if (parts.length > 0) {
-      return parts.join(' | ');
+      return parts.join('、');
     }
     return JSON.stringify(item);
   }
@@ -81,11 +70,12 @@ export function extractStageItems(stageName, stageReport) {
   // Lint checks: surface error/warning/info explicitly, and keep OK count in summary
   if (stageName === 'lint' && Array.isArray(stageReport.checks)) {
     for (const chk of stageReport.checks) {
+      if (chk.status === 'ok') continue;
       const sev = String(chk.severity || chk.status || '').toLowerCase();
       if (sev === 'error' || sev === 'warning' || sev === 'info') {
         unhandled.push({
           bucket: `lint:${sev}`,
-          text: `[${sev.toUpperCase()}] ${chk.id || ''}: ${chk.message || chk.title || ''}`,
+          text: `${checkTitle(chk)}: ${checkFinding(chk) || chk.message || ''}`,
           raw: chk.evidence ?? chk,
         });
       }
@@ -100,7 +90,7 @@ export function extractStageItems(stageName, stageReport) {
       for (const br of broken) {
         unhandled.push({
           bucket: `verify:${chk.id}`,
-          text: `${br.path} (${br.ref_type}=${JSON.stringify(br.value)}) — ${br.reason}`,
+          text: `${br.reason} ${br.path}`,
           raw: br,
         });
       }
@@ -129,6 +119,9 @@ export function extractStageItems(stageName, stageReport) {
     ['first_person_annotations', 'FirstPerson 注釈'],
     ['mesh_annotations', 'メッシュ注釈'],
     ['converted_items', '変換項目'],
+    ['converted', '変換項目'],
+    ['assignments', '割り当てた表情'],
+    ['generated_collider_groups', '当たり判定のまとまり'],
     ['chains', '処理チェーン'],
   ];
 
@@ -157,6 +150,10 @@ export function extractStageItems(stageName, stageReport) {
     ['errors', 'エラー'],
     ['issues', '問題'],
     ['unsupported', '未対応'],
+    ['proposals', '割り当てなかった候補'],
+    ['unassigned_morphs', '割り当てていない変形'],
+    ['unfilled_details', '補えなかった表情'],
+    ['out_of_scope', '変えなかったもの'],
   ];
 
   const pushArrayItems = (target, list, label) => {
@@ -181,13 +178,13 @@ export function extractStageItems(stageName, stageReport) {
           if (mStatus === 'skipped' || mStatus === 'out_of_scope' || mStatus === 'unsupported') {
             unhandled.push({
               bucket: 'マテリアル対象外/スキップ',
-              text: `${mName} (${mStatus}): ${mat.reason || mat.message || ''}`,
+              text: `${mName} は変えていません。${mat.reason_detail || mat.reason || mat.message || ''}`,
               raw: mat,
             });
           } else {
             generated.push({
               bucket: 'マテリアル変換',
-              text: `${mName} (${mStatus || 'processed'})`,
+              text: mName,
               raw: mat,
             });
           }
@@ -196,7 +193,7 @@ export function extractStageItems(stageName, stageReport) {
               for (const sub of mat[subKey]) {
                 unhandled.push({
                   bucket: `${mName} / ${subKey}`,
-                  text: summarizeItem(sub),
+                  text: `${mName}: ${summarizeItem(sub)}`,
                   raw: typeof sub === 'object' ? sub : null,
                 });
               }
@@ -211,6 +208,8 @@ export function extractStageItems(stageName, stageReport) {
 
   for (const [key, label] of unhandledKeys) {
     const val = stageReport[key];
+    // The per-material list above already covers these.
+    if (key === 'out_of_scope' && Array.isArray(stageReport.materials)) continue;
     if (Array.isArray(val) && val.length > 0) {
       pushArrayItems(unhandled, val, label);
     }
@@ -220,6 +219,10 @@ export function extractStageItems(stageName, stageReport) {
   for (const subSectionKey of ['first_person', 'colliders', 'morphs', 'expressions']) {
     const sub = stageReport[subSectionKey];
     if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
+      for (const it of Array.isArray(sub.items) ? sub.items : []) {
+        if (it.status === 'existing') continue;
+        pushArrayItems(it.status === 'generated' ? generated : unhandled, [it], subSectionKey);
+      }
       for (const [k, label] of generatedKeys) {
         if (Array.isArray(sub[k]) && sub[k].length > 0) {
           pushArrayItems(generated, sub[k], `${subSectionKey}:${label}`);
@@ -237,7 +240,77 @@ export function extractStageItems(stageName, stageReport) {
 }
 
 /**
- * Render the PMX terms gate verdict card.
+ * Raw evidence for detail mode.
+ */
+export function rawDetails(title, text) {
+  if (!text) return '';
+  const body = typeof text === 'string' ? text : JSON.stringify(text, null, 2);
+  return `<details class="raw expert-only"><summary>${escapeHtml(title)}</summary><pre class="code-pre">${escapeHtml(body)}</pre></details>`;
+}
+
+/**
+ * A list that shows the first few entries and keeps the rest one click away.
+ */
+export function cappedList(itemsHtml, cap = 5) {
+  if (itemsHtml.length === 0) return '';
+  const head = `<ul class="item-list">${itemsHtml.slice(0, cap).join('')}</ul>`;
+  if (itemsHtml.length <= cap) return head;
+  return (
+    head +
+    `<details class="more"><summary>残り ${itemsHtml.length - cap} 件を表示</summary>` +
+    `<ul class="item-list">${itemsHtml.slice(cap).join('')}</ul></details>`
+  );
+}
+
+function itemHtml(item) {
+  return `<li><span class="tag expert-only">${escapeHtml(item.bucket)}</span> ${escapeHtml(item.text)}</li>`;
+}
+
+export function brokenRefsHtml(verifyReport) {
+  const rows = [];
+  for (const chk of verifyReport?.checks || []) {
+    for (const br of chk.evidence?.broken_refs || []) {
+      rows.push(
+        `<li>${escapeHtml(br.reason)}<br /><code>${escapeHtml(br.path)}</code> ` +
+        `<span class="expert-only">${escapeHtml(chk.id)}、値 ${escapeHtml(JSON.stringify(br.value))}、正しい範囲 ${escapeHtml(br.expected_range || '不明')}</span></li>`
+      );
+    }
+  }
+  return cappedList(rows);
+}
+
+export function unknownChunksHtml(chunks) {
+  if (!Array.isArray(chunks) || chunks.length === 0) return '';
+  const names = chunks.map((c) => `${c.type_ascii || c.type_hex}（${formatBytes(c.length)}）`).join('、');
+  return `<div class="alert warn">このファイルには、扱えないデータが ${chunks.length} 個入っています。${escapeHtml(names)}</div>`;
+}
+
+const GATE_REASONS = {
+  no_terms_source: {
+    why: '利用規約が見つかりませんでした。',
+    next: '配布されたときの ZIP かフォルダを、README が入ったまま開いてください。',
+  },
+  ambiguous_readme_text: {
+    why: '一緒に入っていた文書から、利用条件を読み取れませんでした。',
+    next: '文書を読み、配布ページで利用条件を確かめてください。条件が書かれた README があれば、一緒に入れて開き直せます。',
+  },
+  readme_undecodable: {
+    why: '一緒に入っていた文書が文字化けして読めませんでした。',
+    next: 'README を UTF-8 か Shift_JIS で保存し直して、もう一度開いてください。',
+  },
+  ambiguous_embedded_text: {
+    why: 'モデルの中に説明はありますが、利用条件を読み取れませんでした。',
+    next: '配布されたときの ZIP かフォルダを、README が入ったまま開いてください。',
+  },
+  pmx_unreadable: {
+    why: 'PMX ファイルを読み取れませんでした。',
+    next: 'ファイルが壊れていないか確かめて、入手し直してください。',
+  },
+};
+
+/**
+ * Render the PMX terms result: what happened, why, and what to do next.
+ * The verdict itself comes from the core and is never changed here.
  */
 export function renderPmxTermsGateReport(containerEl, gateResult, meta = {}) {
   if (!containerEl) return;
@@ -246,309 +319,181 @@ export function renderPmxTermsGateReport(containerEl, gateResult, meta = {}) {
     containerEl.innerHTML = '';
     return;
   }
-
   containerEl.hidden = false;
+
   const verdict = String(gateResult.verdict || 'not_convertible');
-  const verdictJa = String(gateResult.verdict_ja || verdict);
   const allowed = verdict === 'convertible';
-  const badgeCls = allowed ? 'ok' : verdict === 'needs_confirmation' ? 'warn' : 'err';
-  const actionMsg = allowed
-    ? '規約ゲート通過（可）: PMX モデルの表示を許可しました。'
-    : `規約ゲートでブロック（${verdictJa}）: 規約上「可」ではないため PMX モデルを開きません。`;
+  const reason = GATE_REASONS[gateResult.reason_code];
+  const grounds = (gateResult.grounds || []).map(String);
+  const records = gateResult.terms_records || [];
+  const documents = (gateResult.matched_readme_files || []).map((p) => p.split('/').pop());
 
-  const groundsHtml = (gateResult.grounds || [])
-    .map((g) => `<li>${escapeHtml(g)}</li>`)
-    .join('');
-
-  const pmxMeta = gateResult.pmx_metadata;
-  const metaHtml = pmxMeta
-    ? `<div class="kv-grid">
-        <div><span class="k">モデル名 (JP/EN)</span><span class="v">${escapeHtml(pmxMeta.model_name_jp || '(なし)')} / ${escapeHtml(pmxMeta.model_name_en || '(なし)')}</span></div>
-        <div><span class="k">PMX バージョン / 文字コード</span><span class="v">v${escapeHtml(pmxMeta.version ?? '?')} / ${escapeHtml(pmxMeta.encoding ?? '?')}</span></div>
-       </div>`
+  const recordsHtml = records.length > 0
+    ? `<details class="terms"><summary>${allowed ? '規約を読む' : '見つかった文章を読む'}</summary>${records.map((rec) =>
+        `<h5>${escapeHtml(String(rec.origin || rec.id).split('/').pop())}</h5>` +
+        `<div class="terms-text">${escapeHtml(rec.text || '')}</div>` +
+        `<p class="note expert-only">${escapeHtml(rec.id)}、${escapeHtml(rec.classification)}、${escapeHtml(rec.encoding || '文字コード不明')}、手がかり ${escapeHtml((rec.matched_signals || []).join(', ') || 'なし')}</p>`
+      ).join('')}</details>`
     : '';
 
-  const recordsHtml = (gateResult.terms_records || []).length > 0
-    ? `<details class="report-details">
-        <summary>抽出された規約テキスト (${gateResult.terms_records.length}件)</summary>
-        ${gateResult.terms_records.map((rec) => {
-          const preview = String(rec.text || '').slice(0, 1200);
-          const truncated = String(rec.text || '').length > 1200 ? '\n... (以下省略)' : '';
-          return `<div class="sub-card">
-            <div class="sub-card-head">
-              <strong>${escapeHtml(rec.id)}</strong>
-              <span class="badge">${escapeHtml(rec.classification)}</span>
-              <span class="mono">${escapeHtml(rec.origin)} (${escapeHtml(rec.encoding || 'unknown')})</span>
-            </div>
-            <div class="mono small">signals: ${escapeHtml((rec.matched_signals || []).join(', ') || 'none')}</div>
-            <pre class="code-pre">${escapeHtml(preview + truncated)}</pre>
-          </div>`;
-        }).join('')}
-      </details>`
-    : '';
+  const expertHtml =
+    `<div class="expert-only">` +
+    `<p class="note">${escapeHtml(gateResult.verdict_ja || verdict)}（${escapeHtml(verdict)}）、${escapeHtml(gateResult.reason_code || '')}、${escapeHtml(gateResult.source || '')}</p>` +
+    (grounds.length ? `<ul class="item-list">${grounds.map((g) => `<li>${escapeHtml(g)}</li>`).join('')}</ul>` : '') +
+    (meta.dictLinkHtml || '') +
+    `</div>` +
+    rawDetails('判定の生データ', gateResult);
 
-  const matchedReadmes = (gateResult.matched_readme_files || []).map((p) => p.split('/').pop()).join(', ') || 'なし';
-  const timingNote = meta.execMs != null
-    ? `gate=${meta.execMs}ms (${meta.cachedBoot ? 'Pyodide常駐' : `Pyodide起動含む ${meta.totalMs}ms`})`
-    : '';
+  if (allowed) {
+    containerEl.innerHTML =
+      `<p>利用規約を確認できました。内容は使う前に読んでください。</p>${recordsHtml}${expertHtml}`;
+    return;
+  }
 
-  containerEl.innerHTML = `
-    <div class="gate-box gate-${badgeCls}">
-      <div class="gate-header">
-        <div>
-          <span class="badge ${badgeCls}">PMX規約ゲート判定: ${escapeHtml(verdictJa)} (${escapeHtml(verdict)})</span>
-          <span class="badge">source: ${escapeHtml(gateResult.source || 'none')}</span>
-          <span class="badge">reason: ${escapeHtml(gateResult.reason_code || '-')}</span>
-        </div>
-        <span class="mono small">${escapeHtml(timingNote)}</span>
-      </div>
-      <p class="gate-action">${escapeHtml(actionMsg)}</p>
-      <ul class="grounds-list">${groundsHtml || '<li>理由情報なし</li>'}</ul>
-      <div class="mono small">検出 readme 候補: ${escapeHtml(matchedReadmes)} | 検査同梱ファイル数: ${(gateResult.inspected_bundled_files || []).length}件</div>
-      ${metaHtml}
-      ${recordsHtml}
-      ${meta.dictLinkHtml || ''}
-    </div>
-  `;
+  const why = reason?.why || grounds[0] || '利用規約を確認できませんでした。';
+  const next = reason?.next || '配布ページで利用条件を確かめてください。';
+  containerEl.innerHTML =
+    `<h3>${verdict === 'needs_confirmation' ? 'このモデルは、まだ開けません' : 'このモデルは開けません'}</h3>` +
+    (meta.fileName ? `<p class="note">${escapeHtml(meta.fileName)}</p>` : '') +
+    `<p>${escapeHtml(why)}</p>` +
+    (documents.length ? `<p class="note">見つかった文書: ${escapeHtml(documents.join('、'))}</p>` : '') +
+    `<h4>次にできること</h4><p>${escapeHtml(next)}</p>` +
+    recordsHtml +
+    expertHtml;
+}
+
+const FAILED_NEXT = {
+  twist: '「変換のしかた」を「材質と表情だけ」にすると、この工程を通らずに変換できます。',
+};
+
+const EXPRESSION_NAMES = {
+  happy: '喜び', angry: '怒り', sad: '悲しみ', relaxed: '安らぎ', surprised: '驚き', neutral: '通常',
+  aa: '口（あ）', ih: '口（い）', ou: '口（う）', ee: '口（え）', oh: '口（お）',
+  blink: 'まばたき', blinkLeft: '左ウィンク', blinkRight: '右ウィンク',
+  lookUp: '視線（上）', lookDown: '視線（下）', lookLeft: '視線（左）', lookRight: '視線（右）',
+};
+
+/**
+ * What the user should know about one stage, in a sentence or two.
+ * The stage's own section below still lists every single item.
+ */
+function stageNotes(stage, report, unhandledCount, convertedVersion) {
+  if (!report) return [];
+  const count = (key) => (Array.isArray(report[key]) ? report[key].length : 0);
+  const notes = [];
+  switch (stage) {
+    case 'version':
+      if ((report.coordinate_and_unit_rules || []).some(
+        (rule) => rule.rule_id === 'gltf_forward_axis_convention' && rule.direction === '0.x->1.0'
+      )) {
+        notes.push('モデルの向きは変えていません。VRM 1.0 のアプリでは後ろ向きに表示されます。');
+      }
+      if (count('information_loss')) notes.push(`変換先に置き場所がなく、失われた情報が ${count('information_loss')} 件あります。`);
+      if (count('kept_unconvertible')) notes.push(`変換できない情報 ${count('kept_unconvertible')} 件は、ファイルの中に控えとして残しました。`);
+      break;
+    case 'mtoon':
+      if (count('out_of_scope')) notes.push(
+          convertedVersion
+            ? `${count('out_of_scope')} 個の材質は、影の付かない見た目になりました。元の MToon の設定（影の色、輪郭線など）は引き継がれていません。`
+            : `${count('out_of_scope')} 個の材質は、MToon にできないので元のままです。`
+        );
+      break;
+    case 'expressions':
+    case 'expressions-v0':
+      if (count('proposals')) notes.push(`似た名前の変形が ${count('proposals')} 個ありますが、確実ではないので割り当てていません。`);
+      break;
+    case 'expression-fill':
+      if (count('missing_presets')) {
+        notes.push(`まだない表情: ${report.missing_presets.map((n) => EXPRESSION_NAMES[n] || n).join('、')}`);
+      }
+      break;
+    case 'springbone':
+      if (count('preserved_existing_springs')) notes.push(`元からある揺れもの ${count('preserved_existing_springs')} 本は、そのまま残しました。`);
+      if (count('needs_confirmation')) notes.push(`揺らすか判断できなかった骨の並びが ${count('needs_confirmation')} 本あります。`);
+      break;
+    case 'lint':
+      if (unhandledCount) notes.push(`変換前のモデルに、気をつけたい点が ${unhandledCount} 件あります。「点検」で読めます。`);
+      break;
+    default:
+      if (unhandledCount) notes.push(`「${stageLabel(stage)}」で、変えなかったものか注意が必要なものが ${unhandledCount} 件あります。`);
+  }
+  return notes.map((text) => ({ stage, text }));
 }
 
 /**
- * Render the integrated conversion + auto-verify report.
+ * Render the conversion result: outcome first, then what to look at, then every stage.
  */
 export function renderConversionReport(containerEl, payload) {
   if (!containerEl) return;
   if (!payload) {
-    containerEl.innerHTML = '<div class="empty-note">変換を実行すると、各工程の成否・変更内容・自動検証結果がここに表示されます。</div>';
+    containerEl.innerHTML = '';
     return;
   }
 
   const pipe = payload.pipelineReport;
   const verify = payload.verifyReport;
-  const pSummary = pipe?.summary || {};
-  const pipeOk = pipe?.status === 'success';
-  const verifyOk = verify ? Boolean(verify.summary?.ok) : null;
+  const ok = isSuccess(pipe?.status);
+  const brokenCount = Number(verify?.summary?.total_broken_refs || 0);
+  const failed = pipe?.failed_stage;
+  const stages = pipe?.stages || [];
 
-  // 1. Overall banner
-  const statusChips = [
-    `<span class="badge ${pipeOk ? 'ok' : 'err'}">Pipeline: ${escapeHtml(String(pipe?.status || 'unknown').toUpperCase())}</span>`,
-    `<span class="badge">Preset: ${escapeHtml(pipe?.preset || payload.presetName)}</span>`,
-    `<span class="badge">Stages: ${pSummary.succeeded_stages ?? 0}/${pSummary.total_stages ?? 0} 成功, ${pSummary.failed_stages ?? 0} 失敗, ${pSummary.skipped_stages ?? 0} スキップ</span>`,
-  ];
-  if (verify) {
-    statusChips.push(
-      `<span class="badge ${verifyOk ? 'ok' : 'err'}">自動 Verify: ${verifyOk ? 'OK' : `ISSUE (破損参照 ${verify.summary?.total_broken_refs ?? 0}件)`}</span>`
+  let kind = 'ok';
+  let headline = payload.outputProduced ? '変換しました' : '診断しました';
+  let detail = `${secondsText(payload.execMs)}で終わりました。`;
+  if (payload.outputProduced) {
+    detail = `${formatBytes(payload.inputByteLength)} から ${formatBytes(payload.outputByteLength)} になりました。`;
+  }
+  if (!ok) {
+    kind = 'err';
+    headline = '変換できませんでした';
+    detail = failed
+      ? `「${stageLabel(failed.stage)}」で止まりました。${FAILED_NEXT[failed.stage] || ''}`
+      : '途中で止まりました。';
+  } else if (brokenCount > 0) {
+    kind = 'err';
+    headline = '変換しましたが、壊れた参照があります';
+    detail = `${brokenCount} か所です。このまま使うと、表示や動きがおかしくなることがあります。`;
+  } else if (payload.verifyError) {
+    kind = 'warn';
+    headline = '変換しましたが、検証できませんでした';
+    detail = String(payload.verifyError);
+  }
+
+  const toCheck = [];
+  const convertedVersion = stages.some(
+    (st) => st.stage === 'version' && isSuccess(st.status)
+  );
+  const stagesHtml = stages.map((st) => {
+    const status = String(st.status || 'unknown').toLowerCase();
+    const report = st.stage_report || st.report;
+    const { generated, unhandled } = extractStageItems(st.stage, report);
+    toCheck.push(...stageNotes(st.stage, report, unhandled.length, convertedVersion));
+    const statusText = isSuccess(status) ? '' : status === 'failed' ? '失敗' : '未実行';
+    return (
+      `<details class="stage-result"><summary>${escapeHtml(stageLabel(st.stage))}` +
+      (statusText ? ` <span class="badge ${status === 'failed' ? 'err' : 'warn'}">${statusText}</span>` : '') +
+      `</summary>` +
+      (st.error ? `<div class="alert err">${escapeHtml(st.error.message || st.error.type || '')}</div>` : '') +
+      (generated.length ? `<h5>変えたもの ${generated.length} 件</h5>${cappedList(generated.map(itemHtml))}` : '') +
+      (unhandled.length ? `<h5>変えなかったもの、注意するもの ${unhandled.length} 件</h5>${cappedList(unhandled.map(itemHtml))}` : '') +
+      (!generated.length && !unhandled.length && !st.error ? '<p class="note">変えたものはありません。</p>' : '') +
+      (st.headline ? `<p class="note expert-only">${escapeHtml(st.headline)}</p>` : '') +
+      rawDetails('生データ', report) +
+      `</details>`
     );
-  } else if (payload.verifyError) {
-    statusChips.push(`<span class="badge err">自動 Verify エラー</span>`);
-  }
+  }).join('');
 
-  let failedStageHtml = '';
-  if (pipe?.failed_stage) {
-    const fs = pipe.failed_stage;
-    failedStageHtml = `
-      <div class="alert-box err">
-        <strong>失敗段: Step ${escapeHtml(fs.step)} (${escapeHtml(fs.stage)})</strong> —
-        <code>${escapeHtml(fs.error_type || 'Error')}</code>: ${escapeHtml(fs.reason || '')}
-      </div>
-    `;
-  }
-
-  let unknownChunksHtml = '';
-  if (Array.isArray(pipe?.glb_unknown_chunks) && pipe.glb_unknown_chunks.length > 0) {
-    unknownChunksHtml = `
-      <div class="alert-box warn">
-        <strong>未対応 GLB チャンク検出 (${pipe.glb_unknown_chunks.length}件 — 黙って破棄せず記録)</strong>:
-        <code>${escapeHtml(JSON.stringify(pipe.glb_unknown_chunks))}</code>
-      </div>
-    `;
-  }
-
-  // 2. Integrated Automatic Verify section
-  let verifyHtml = '';
-  if (verify) {
-    const vs = verify.summary || {};
-    const allBrokenRefs = [];
-    for (const chk of verify.checks || []) {
-      const broken = chk.evidence?.broken_refs || [];
-      for (const br of broken) {
-        allBrokenRefs.push({ check: chk, br });
-      }
-    }
-
-    const catRows = Object.entries(vs.by_category || {})
-      .map(([cat, st]) => `
-        <tr>
-          <td>${escapeHtml(cat)}</td>
-          <td>${st.ok}/${st.total}</td>
-          <td>${st.refs_checked}</td>
-          <td class="${st.broken_refs > 0 ? 'txt-err' : 'txt-ok'}">${st.broken_refs}</td>
-        </tr>
-      `)
-      .join('');
-
-    let brokenRefsHtml = '';
-    if (allBrokenRefs.length > 0) {
-      brokenRefsHtml = `
-        <div class="alert-box err">
-          <strong>壊れた参照 (${allBrokenRefs.length}件) — JSON パス + evidence</strong>
-          <div class="broken-list">
-            ${allBrokenRefs.map(({ check, br }) => `
-              <div class="broken-item">
-                <div>
-                  <span class="badge err">${escapeHtml(check.id)}</span>
-                  <code class="json-path">${escapeHtml(br.path)}</code>
-                </div>
-                <div class="mono small">
-                  ref_type=${escapeHtml(br.ref_type)} | value=${escapeHtml(JSON.stringify(br.value))} | expected=${escapeHtml(br.expected_range || '-')}
-                </div>
-                <div>${escapeHtml(br.reason)}</div>
-                <details class="mini-details">
-                  <summary>evidence JSON</summary>
-                  <pre class="code-pre">${escapeHtml(JSON.stringify(check.evidence, null, 2))}</pre>
-                </details>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      `;
-    } else {
-      brokenRefsHtml = `<div class="alert-box ok">壊れた参照は 0 件です（全 ${vs.total_refs_checked ?? 0} 参照・${vs.total_checks ?? 0} チェック通過、VRM ${escapeHtml(verify.vrm_version || 'unknown')}）。</div>`;
-    }
-
-    const checkListHtml = (verify.checks || [])
-      .map((chk) => {
-        const isOk = chk.status === 'ok';
-        return `
-          <div class="check-row">
-            <span class="badge ${isOk ? 'ok' : 'err'}">${isOk ? 'OK' : 'ISSUE'}</span>
-            <strong>${escapeHtml(chk.id)}</strong>
-            <span>${escapeHtml(chk.message)}</span>
-            <span class="mono small">(refs=${chk.evidence?.total_refs_checked ?? 0}, broken=${chk.evidence?.broken_count ?? 0})</span>
-          </div>
-        `;
-      })
-      .join('');
-
-    verifyHtml = `
-      <section class="report-section">
-        <h4>自動 Verify 検証結果（変換後出力）</h4>
-        ${brokenRefsHtml}
-        <details class="report-details" ${allBrokenRefs.length > 0 ? 'open' : ''}>
-          <summary>Verify カテゴリ集計 &amp; 全 ${vs.total_checks ?? 0} チェック項目（問題なし含む）</summary>
-          <table class="data-table">
-            <thead><tr><th>カテゴリ</th><th>OK/Total</th><th>検査参照数</th><th>破損参照数</th></tr></thead>
-            <tbody>${catRows}</tbody>
-          </table>
-          <div class="check-list">${checkListHtml}</div>
-        </details>
-      </section>
-    `;
-  } else if (payload.verifyError) {
-    verifyHtml = `
-      <section class="report-section">
-        <h4>自動 Verify 検証結果</h4>
-        <div class="alert-box err">自動 Verify 実行エラー: ${escapeHtml(payload.verifyError)}</div>
-      </section>
-    `;
-  }
-
-  // 3. Per-stage detailed breakdown + aggregate unhandled items
-  const allUnhandled = [];
-  const stagesHtml = (pipe?.stages || [])
-    .map((st) => {
-      const stStatus = String(st.status || 'unknown').toLowerCase();
-      const cls = stStatus === 'succeeded' ? 'ok' : stStatus === 'failed' ? 'err' : 'warn';
-      const { generated, unhandled } = extractStageItems(st.stage, st.report);
-
-      for (const u of unhandled) {
-        allUnhandled.push({ step: st.step, stage: st.stage, ...u });
-      }
-
-      const genHtml = generated.length > 0
-        ? `<div class="stage-list-block">
-            <div class="stage-list-title">生成・変更された項目 (${generated.length}件)</div>
-            <ul class="item-list">
-              ${generated.slice(0, 120).map((g) => `<li><span class="tag">${escapeHtml(g.bucket)}</span> ${escapeHtml(g.text)}</li>`).join('')}
-              ${generated.length > 120 ? `<li class="mono">... 他 ${generated.length - 120} 件（下の生 JSON に全件記録）</li>` : ''}
-            </ul>
-          </div>`
-        : '';
-
-      const unHtml = unhandled.length > 0
-        ? `<div class="stage-list-block unhandled">
-            <div class="stage-list-title">対応できず落ちた項目 / 要確認 / スキップ / 警告 (${unhandled.length}件)</div>
-            <ul class="item-list">
-              ${unhandled.map((u) => `<li><span class="tag warn">${escapeHtml(u.bucket)}</span> ${escapeHtml(u.text)}</li>`).join('')}
-            </ul>
-          </div>`
-        : '<div class="mono small">対応不可・ドロップ・スキップ項目: 0件</div>';
-
-      const errHtml = st.error
-        ? `<div class="alert-box err">${escapeHtml(st.error.type || 'Error')}: ${escapeHtml(st.error.message || '')}</div>`
-        : '';
-
-      const rawJsonHtml = st.report
-        ? `<details class="mini-details">
-            <summary>段レポート生 JSON（全フィールド）</summary>
-            <pre class="code-pre">${escapeHtml(JSON.stringify(st.report, null, 2))}</pre>
-          </details>`
-        : '';
-
-      return `
-        <div class="stage-card">
-          <div class="stage-card-head">
-            <span class="badge ${cls}">Step ${escapeHtml(st.step)}: ${escapeHtml(st.stage)} (${escapeHtml(stStatus.toUpperCase())})</span>
-            <span class="mono small">${escapeHtml(st.headline || '')}</span>
-          </div>
-          ${errHtml}
-          ${genHtml}
-          ${unHtml}
-          ${rawJsonHtml}
-        </div>
-      `;
-    })
-    .join('');
-
-  const unhandledSummaryHtml = allUnhandled.length > 0
-    ? `
-      <section class="report-section">
-        <h4>全段集約：対応できず落ちた項目・要確認・スキップ・Lint指摘 (${allUnhandled.length}件)</h4>
-        <div class="alert-box warn">
-          <ul class="item-list">
-            ${allUnhandled.map((u) => `<li><span class="tag warn">Step ${escapeHtml(u.step)} ${escapeHtml(u.stage)} / ${escapeHtml(u.bucket)}</span> ${escapeHtml(u.text)}</li>`).join('')}
-          </ul>
-        </div>
-      </section>
-    `
-    : `
-      <section class="report-section">
-        <h4>全段集約：対応できず落ちた項目・要確認・スキップ</h4>
-        <div class="alert-box ok">全段で対応不可・ドロップ・スキップ・警告項目は 0 件でした。</div>
-      </section>
-    `;
-
-  const sizeInfo = payload.outputProduced
-    ? `入力 ${formatBytes(payload.inputByteLength)} → 出力 ${formatBytes(payload.outputByteLength)}`
-    : `入力 ${formatBytes(payload.inputByteLength)}（出力ファイル未生成）`;
-
-  const timingInfo = `実行 ${payload.execMs}ms / 合計 ${payload.totalMs}ms (${payload.cachedBoot ? 'Pyodide常駐' : `初回起動 ${payload.bootStats?.totalInitMs ?? '?'}ms`})`;
-
-  containerEl.innerHTML = `
-    <div class="report-header-bar">
-      <div class="chip-row">${statusChips.join('')}</div>
-      <div class="mono small">${escapeHtml(sizeInfo)} | ${escapeHtml(timingInfo)}</div>
-    </div>
-    ${failedStageHtml}
-    ${unknownChunksHtml}
-    ${verifyHtml}
-    ${unhandledSummaryHtml}
-    <section class="report-section">
-      <h4>各段の成否と詳細 (${(pipe?.stages || []).length}段)</h4>
-      <div class="stage-list">${stagesHtml}</div>
-    </section>
-    <details class="report-details">
-      <summary>テキストレポート全文 (pipeline_report.txt / verify_report.txt)</summary>
-      <pre class="code-pre">${escapeHtml(payload.pipelineReportText || '')}${payload.verifyReportText ? '\n' + escapeHtml(payload.verifyReportText) : ''}</pre>
-    </details>
-  `;
+  containerEl.innerHTML =
+    `<div class="alert ${kind}" role="status"><strong>${escapeHtml(headline)}</strong><p>${escapeHtml(detail)}</p></div>` +
+    (failed?.reason ? `<p class="note">原因: ${escapeHtml(failed.reason)}</p>` : '') +
+    unknownChunksHtml(pipe?.glb_unknown_chunks) +
+    (brokenCount > 0 ? brokenRefsHtml(verify) : '') +
+    (toCheck.sort((a, b) => (a.stage === 'lint') - (b.stage === 'lint')).length
+      ? '<h4>知っておくこと</h4>' +
+        cappedList(toCheck.map((u) =>
+          `<li>${escapeHtml(u.text)}</li>`
+        ), 6)
+      : '') +
+    (stagesHtml ? `<h4>したこと</h4><div class="stage-results">${stagesHtml}</div>` : '') +
+    rawDetails('レポート全文', [payload.pipelineReportText, payload.verifyReportText].filter(Boolean).join('\n'));
 }

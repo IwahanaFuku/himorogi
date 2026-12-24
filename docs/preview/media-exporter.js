@@ -13,19 +13,19 @@
 
 export const SCREENSHOT_RESOLUTION_PRESETS = [
   { id: 'fhd', label: 'Full HD (1920 × 1080)', width: 1920, height: 1080 },
-  { id: 'qhd', label: '2K / QHD (2560 × 1440)', width: 2560, height: 1440 },
-  { id: '4k', label: '4K UHD (3840 × 2160)', width: 3840, height: 2160 },
-  { id: 'square2k', label: 'スクエア SNS (2048 × 2048)', width: 2048, height: 2048 },
-  { id: 'portrait', label: '縦長ポスター (1440 × 2560)', width: 1440, height: 2560 },
-  { id: 'viewport', label: '現在のビューポート解像度 (1x)', width: 0, height: 0 },
-  { id: 'custom', label: 'カスタム解像度', width: 1920, height: 1080 },
+  { id: 'qhd', label: '2K (2560 × 1440)', width: 2560, height: 1440 },
+  { id: '4k', label: '4K (3840 × 2160)', width: 3840, height: 2160 },
+  { id: 'square2k', label: '正方形 (2048 × 2048)', width: 2048, height: 2048 },
+  { id: 'portrait', label: '縦長 (1440 × 2560)', width: 1440, height: 2560 },
+  { id: 'viewport', label: 'いまの画面と同じ', width: 0, height: 0 },
+  { id: 'custom', label: '大きさを決める', width: 1920, height: 1080 },
 ];
 
 export const VIDEO_RESOLUTION_PRESETS = [
-  { id: '720p', label: 'HD 720p (1280 × 720)', width: 1280, height: 720 },
-  { id: '1080p', label: 'Full HD 1080p (1920 × 1080)', width: 1920, height: 1080 },
-  { id: 'square', label: 'スクエア (1080 × 1080)', width: 1080, height: 1080 },
-  { id: 'portrait', label: '縦長ショート (720 × 1280)', width: 720, height: 1280 },
+  { id: '720p', label: '720p (1280 × 720)', width: 1280, height: 720 },
+  { id: '1080p', label: '1080p (1920 × 1080)', width: 1920, height: 1080 },
+  { id: 'square', label: '正方形 (1080 × 1080)', width: 1080, height: 1080 },
+  { id: 'portrait', label: '縦長 (720 × 1280)', width: 720, height: 1280 },
 ];
 
 const MIME_CANDIDATES = {

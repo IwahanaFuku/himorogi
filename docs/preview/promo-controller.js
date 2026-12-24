@@ -224,16 +224,11 @@ export function initPromoController(ctx) {
     const cards = [];
     if (el.chkTitle?.checked) cards.push('タイトル');
     if (el.chkEnd?.checked) cards.push('エンド');
-    const cardNote = cards.length > 0 ? ` + ${cards.join('・')}カード` : '';
     const maxSec = Number(catalog.max_total_duration_sec || 60);
-    const overWarn = timeline.totalDurationSec > maxSec ? ' ⚠ 60秒超過' : '';
+    const overWarn = timeline.totalDurationSec > maxSec ? '60 秒を超えています。' : '';
     el.totalDuration.textContent =
-      `合計尺目安: ${timeline.totalDurationSec.toFixed(1)} 秒（選択 ${timeline.segmentCount}/${catalog.segments.length} セグメント${cardNote}）${overWarn}`;
-    el.totalDuration.className = timeline.totalDurationSec > maxSec
-      ? 'badge warn'
-      : timeline.items.length > 0
-        ? 'badge ok'
-        : 'badge';
+      `場面 ${timeline.segmentCount} 個、およそ ${Math.round(timeline.totalDurationSec)} 秒。${overWarn}`;
+    el.totalDuration.className = overWarn ? 'note warn-text' : 'note';
 
     const busy = session.isRunning() || isPreparingPipeline;
     if (el.btnPreview) el.btnPreview.disabled = busy || timeline.items.length === 0;
@@ -263,7 +258,7 @@ export function initPromoController(ctx) {
     applyPromoCameraPreset(comparison, camPreset);
     setStatus(
       el.status,
-      `カメラ確認: ${seg.headline} → ${camPreset.label} (${seg.camera_preset})${seg.preset_motion ? ` / モーション: ${seg.preset_motion}` : ''}`,
+      `「${seg.headline}」の映り方にしました。`,
       'ok'
     );
   }
@@ -279,47 +274,28 @@ export function initPromoController(ctx) {
         const checked = selectedIds.has(id);
         const camDef = catalog.camera_presets?.[seg.camera_preset];
         const effLayout = resolveSegmentLayout(seg, globalLayout);
-        const layoutLabel = effLayout === 'wipe' ? '全画面ワイプ' : '左右並列';
-        const hasSlow = Array.isArray(seg.speed_ramp) && seg.speed_ramp.length > 0;
-        const motionLabel = seg.preset_motion
-          ? (seg.secondary_preset_motion ? `${seg.preset_motion}+${seg.secondary_preset_motion}` : seg.preset_motion)
-          : '静止/表情';
+        const layoutLabel = effLayout === 'wipe' ? '境目を動かす' : '左右に並べる';
         const curHead = textOverrides[id]?.headline ?? seg.headline;
         const curSub = textOverrides[id]?.subline ?? seg.subline;
 
         return (
-          `<div class="p5-promo-seg-row${checked ? ' selected' : ''}${seg.featured ? ' featured' : ''}" data-seg-id="${escapeHtml(id)}">` +
-            `<div class="p5-promo-seg-top">` +
-              `<label class="p5-promo-seg-check">` +
-                `<input type="checkbox" data-promo-chk="${escapeHtml(id)}"${checked ? ' checked' : ''} />` +
-                `<span class="p5-promo-seg-num mono">${idx + 1}.</span>` +
-                `<strong>${escapeHtml(seg.id)}</strong>` +
-                (seg.featured ? `<span class="p3-preset-featured-tag">主目的</span>` : '') +
-                (hasSlow ? `<span class="p5-promo-slow-tag">0.5xスロー</span>` : '') +
-              `</label>` +
-              `<div class="p5-promo-seg-meta mono">` +
-                `<span>${seg.duration_sec.toFixed(1)}s</span>` +
-                `<span>📷 ${escapeHtml(camDef?.label || seg.camera_preset)}</span>` +
-                `<span>${escapeHtml(layoutLabel)}</span>` +
-                `<span>段:${escapeHtml(seg.required_stage)}</span>` +
-                `<span>動:${escapeHtml(motionLabel)}</span>` +
+          `<div class="segment${checked ? ' selected' : ''}" data-seg-id="${escapeHtml(id)}">` +
+            `<label class="check">` +
+              `<input type="checkbox" data-promo-chk="${escapeHtml(id)}"${checked ? ' checked' : ''} />` +
+              `<span>${escapeHtml(curHead)}</span>` +
+            `</label>` +
+            `<span class="muted" title="${escapeHtml(camDef?.label || seg.camera_preset)}、${escapeHtml(layoutLabel)}">${Math.round(seg.duration_sec)} 秒</span>` +
+            `<details class="raw"><summary>編集</summary><div class="sec-body">` +
+              `<label class="field"><span>見出し</span>` +
+                `<input type="text" data-promo-headline="${escapeHtml(id)}" value="${escapeHtml(curHead)}" /></label>` +
+              `<label class="field"><span>説明</span>` +
+                `<input type="text" data-promo-subline="${escapeHtml(id)}" value="${escapeHtml(curSub)}" /></label>` +
+              `<div class="row">` +
+                `<button type="button" data-promo-cam="${escapeHtml(id)}">映り方を見る</button>` +
+                `<button type="button" data-promo-up="${escapeHtml(id)}"${idx === 0 ? ' disabled' : ''}>前へ</button>` +
+                `<button type="button" data-promo-down="${escapeHtml(id)}"${idx === orderedIds.length - 1 ? ' disabled' : ''}>後へ</button>` +
               `</div>` +
-              `<div class="p5-promo-seg-actions">` +
-                `<button type="button" class="small-btn" data-promo-cam="${escapeHtml(id)}" title="このセグメントのカメラ位置を確認">カメラ</button>` +
-                `<button type="button" class="small-btn" data-promo-up="${escapeHtml(id)}"${idx === 0 ? ' disabled' : ''} title="上へ移動">▲</button>` +
-                `<button type="button" class="small-btn" data-promo-down="${escapeHtml(id)}"${idx === orderedIds.length - 1 ? ' disabled' : ''} title="下へ移動">▼</button>` +
-              `</div>` +
-            `</div>` +
-            `<div class="p5-promo-seg-inputs">` +
-              `<label class="p5-promo-inline-field">` +
-                `<span>見出し</span>` +
-                `<input type="text" data-promo-headline="${escapeHtml(id)}" value="${escapeHtml(curHead)}" />` +
-              `</label>` +
-              `<label class="p5-promo-inline-field">` +
-                `<span>一言</span>` +
-                `<input type="text" data-promo-subline="${escapeHtml(id)}" value="${escapeHtml(curSub)}" />` +
-              `</label>` +
-            `</div>` +
+            `</div></details>` +
           `</div>`
         );
       })
@@ -333,9 +309,8 @@ export function initPromoController(ctx) {
     el.progressWrap.hidden = false;
     const pct = Math.max(0, Math.min(100, Math.round((prog.overallFraction || 0) * 100)));
     el.progressFill.style.width = `${pct}%`;
-    const modeTag = prog.isRecording ? '録画中' : 'プレビュー中';
     el.progressText.textContent =
-      `${modeTag} [${(prog.itemIndex ?? 0) + 1}/${prog.totalItems ?? 1}] ${prog.currentLabel} — ${pct}% (${(prog.elapsedSec || 0).toFixed(1)} / ${(prog.totalDurationSec || 0).toFixed(1)}秒)`;
+      `${prog.currentLabel}（${Math.round(prog.elapsedSec || 0)} / ${Math.round(prog.totalDurationSec || 0)} 秒）`;
   }
 
   function setBusyUi(busy) {
@@ -365,8 +340,8 @@ export function initPromoController(ctx) {
     setBusyUi(true);
     setStatus(
       el.status,
-      '変換後モデルが未生成のため、第1段パイプライン変換を実行して前後ペアを準備中...',
-      'warn'
+      '先に変換しています',
+      'busy'
     );
     try {
       await ctx.ensureConvertedAfterModel();
@@ -374,7 +349,7 @@ export function initPromoController(ctx) {
     } catch (err) {
       setStatus(
         el.status,
-        `変換前処理でエラーが発生しました: ${err instanceof Error ? err.message : String(err)}`,
+        `変換できませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
       return false;
@@ -386,19 +361,19 @@ export function initPromoController(ctx) {
 
   async function runPromoFlow({ record = false } = {}) {
     if (!catalog) {
-      setStatus(el.status, 'セグメント定義が読み込まれていません。', 'err');
+      setStatus(el.status, '場面の一覧を読み込めていません。', 'err');
       return;
     }
     if (session.isRunning() || isPreparingPipeline) return;
     if (ctx.isManualVideoRecording && ctx.isManualVideoRecording()) {
-      setStatus(el.status, '通常の動画録画が実行中です。先に停止してください。', 'warn');
+      setStatus(el.status, '動画を録画しています。先に止めてください。', 'warn');
       return;
     }
 
     if (record) {
       const caps = detectSupportedVideoFormats();
       if (!caps.supported) {
-        setStatus(el.status, 'このブラウザは MediaRecorder 動画録画に対応していません。', 'err');
+        setStatus(el.status, 'このブラウザでは動画を録れません。', 'err');
         return;
       }
       const prepared = await ensureBeforeAfterPairIfNeeded();
@@ -407,7 +382,7 @@ export function initPromoController(ctx) {
 
     const built = buildCurrentTimeline();
     if (!built || built.timeline.items.length === 0) {
-      setStatus(el.status, '再生・書き出し対象のセグメントを 1 つ以上選択してください。', 'warn');
+      setStatus(el.status, '場面を 1 つ以上選んでください。', 'warn');
       return;
     }
 
@@ -431,16 +406,14 @@ export function initPromoController(ctx) {
     if (el.progressWrap) el.progressWrap.hidden = false;
     if (el.progressFill) el.progressFill.style.width = '0%';
     if (el.progressText) {
-      el.progressText.textContent = record
-        ? `売り動画書き出し開始 (全 ${built.timeline.totalDurationSec.toFixed(1)} 秒)...`
-        : `プレビュー再生開始 (全 ${built.timeline.totalDurationSec.toFixed(1)} 秒 / 録画なし)...`;
+      el.progressText.textContent = '';
     }
     setStatus(
       el.status,
       record
-        ? `売り動画を1本に連続録画中 (${resPreset.width}×${resPreset.height} @ ${fps}fps, 計 ${built.timeline.totalDurationSec.toFixed(1)}秒)...`
-        : `選択セグメントを通しプレビュー再生中 (${built.timeline.segmentCount}セグメント, 計 ${built.timeline.totalDurationSec.toFixed(1)}秒 / 録画なし)...`,
-      'warn'
+        ? '録画しています。終わるまで、この画面を開いたままにしてください。'
+        : '試しに再生しています',
+      'busy'
     );
 
     try {
@@ -464,8 +437,8 @@ export function initPromoController(ctx) {
       if (result.cancelled) {
         setStatus(
           el.status,
-          record ? '売り動画の書き出しをキャンセルしました（元のビュー状態へ復元済み）。' : 'プレビュー再生を中止しました。',
-          'warn'
+          '中止しました。',
+          ''
         );
       } else if (record && result.blob) {
         if (lastExportUrl) URL.revokeObjectURL(lastExportUrl);
@@ -478,36 +451,33 @@ export function initPromoController(ctx) {
         if (el.resultWrap) el.resultWrap.hidden = false;
         if (el.resultMeta) {
           el.resultMeta.innerHTML =
-            `<strong>${escapeHtml(result.fileName)}</strong> — ${result.width}×${result.height} / ` +
-            `${result.durationSec.toFixed(1)}秒 (${result.framesRecorded} frames) / ${formatBytes(result.byteLength)} / ` +
-            `<span class="badge ok">${escapeHtml(result.mimeType)}</span>`;
+            `${result.width}×${result.height}、${result.durationSec.toFixed(1)} 秒、${formatBytes(result.byteLength)}`;
         }
         if (el.progressFill) el.progressFill.style.width = '100%';
         if (el.progressText) {
-          el.progressText.textContent = `書き出し完了 — 100% (${result.durationSec.toFixed(1)}秒 / ${result.framesRecorded} frames)`;
+          el.progressText.textContent = '';
         }
-        const fbNote = result.fallbackNote ? ` ※${result.fallbackNote}` : '';
         setStatus(
           el.status,
-          `売り動画書き出し完了: ${result.fileName} (${formatBytes(result.byteLength)}, ${result.durationSec.toFixed(1)}秒)${fbNote}`,
+          `${result.fileName} を保存しました。${result.fallbackNote || ''}`,
           'ok'
         );
         triggerDownload(result.blob, result.fileName);
       } else {
         if (el.progressFill) el.progressFill.style.width = '100%';
         if (el.progressText) {
-          el.progressText.textContent = `プレビュー完了 — 100% (${built.timeline.totalDurationSec.toFixed(1)}秒)`;
+          el.progressText.textContent = '';
         }
         setStatus(
           el.status,
-          `通しプレビュー完了 (${built.timeline.segmentCount}セグメント, ${built.timeline.totalDurationSec.toFixed(1)}秒 / 録画なし)。問題なければ「書き出し」を実行できます。`,
+          '最後まで再生しました。',
           'ok'
         );
       }
     } catch (err) {
       setStatus(
         el.status,
-        `売り動画処理エラー: ${err instanceof Error ? err.message : String(err)}`,
+        `紹介動画を作れませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     } finally {
@@ -650,22 +620,22 @@ export function initPromoController(ctx) {
 
       if (el.catalogBadge) {
         if (validation.ok) {
-          el.catalogBadge.textContent = `${doc.segments.length}セグメント読込済み・検証 OK`;
+          el.catalogBadge.textContent = `場面 ${doc.segments.length} 個`;
           el.catalogBadge.className = 'badge ok';
         } else {
-          el.catalogBadge.textContent = `定義警告 (${validation.errors.length}件)`;
+          el.catalogBadge.textContent = `定義に問題 ${validation.errors.length} 件`;
           el.catalogBadge.className = 'badge warn';
         }
       }
       renderSegmentList();
     } catch (err) {
       if (el.catalogBadge) {
-        el.catalogBadge.textContent = '定義読込エラー';
+        el.catalogBadge.textContent = '読み込めません';
         el.catalogBadge.className = 'badge err';
       }
       setStatus(
         el.status,
-        `売り動画セグメント定義の読み込みに失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+        `場面の一覧を読み込めませんでした。${err instanceof Error ? err.message : String(err)}`,
         'err'
       );
     }

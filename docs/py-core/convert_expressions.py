@@ -96,6 +96,9 @@ class PresetRule:
     exclude_substrings: tuple[str, ...]
     exclude_tokens: tuple[str, ...]
     note: str | None = None
+    # ``exact`` words too generic to be trusted inside a longer name (e.g.
+    # "default" in "Default hair"): they never score as a partial match.
+    exact_only: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -302,6 +305,15 @@ def load_expression_dictionary(
         exclude_tokens = _validate_string_list(
             spec.get("exclude_tokens", []), "exclude_tokens", preset_name
         )
+        exact_only = _validate_string_list(
+            spec.get("exact_only", []), "exact_only", preset_name
+        )
+        stray = [word for word in exact_only if word not in exact]
+        if stray:
+            raise ExpressionDictionaryError(
+                f"Preset '{preset_name}': 'exact_only' entries must also be listed "
+                f"in 'exact': {stray!r}."
+            )
 
         if not exact and not partial and not partial_tokens:
             raise ExpressionDictionaryError(
@@ -318,6 +330,7 @@ def load_expression_dictionary(
             exclude_substrings=exclude_substrings,
             exclude_tokens=exclude_tokens,
             note=note,
+            exact_only=exact_only,
         )
 
     return ExpressionDictionary(
@@ -502,6 +515,35 @@ def extract_morph_targets(gltf: Mapping[str, Any]) -> list[MorphTargetRef]:
     return refs
 
 
+def _inactive_node_indices(gltf: Mapping[str, Any]) -> set[int]:
+    """Return nodes hidden by ``extras.himorogi.activeSelf == false``.
+
+    The Unity avatar description records ``activeSelf`` per node; a node is
+    inactive when it or any ancestor is switched off. UniVRM drops morph binds
+    on such nodes at export. Files without the flag yield an empty set.
+    """
+    nodes: list[Any] = list(gltf.get("nodes") or [])
+    stack: list[int] = []
+    for node_idx, node in enumerate(nodes):
+        extras = node.get("extras")
+        info = extras.get("himorogi") if isinstance(extras, Mapping) else None
+        if isinstance(info, Mapping) and info.get("activeSelf") is False:
+            stack.append(node_idx)
+
+    inactive: set[int] = set()
+    while stack:
+        node_idx = stack.pop()
+        if node_idx in inactive:
+            continue
+        inactive.add(node_idx)
+        children = nodes[node_idx].get("children")
+        if isinstance(children, list):
+            stack.extend(
+                c for c in children if _is_valid_int(c) and 0 <= c < len(nodes)
+            )
+    return inactive
+
+
 def _is_excluded(
     morph_norm: str,
     morph_kana: str,
@@ -590,7 +632,8 @@ def _score_against_rule(
             _consider_partial(_token_score(coverage), len(p_compact), pat)
 
     seen_partial_pats: set[str] = set()
-    for pat in rule.partial + rule.exact:
+    exact_only = set(rule.exact_only)
+    for pat in rule.partial + tuple(p for p in rule.exact if p not in exact_only):
         p_norm = _normalize(pat)
         if p_norm in seen_partial_pats:
             continue
@@ -809,6 +852,7 @@ def map_expressions(
             )
 
     morph_refs = extract_morph_targets(result)
+    inactive_nodes = _inactive_node_indices(result)
 
     proposals_report: list[dict[str, Any]] = []
     unassigned_report: list[dict[str, Any]] = []
@@ -886,6 +930,10 @@ def map_expressions(
 
         if top.confidence < confidence_threshold:
             _record_proposal(ref, candidates, "low_confidence")
+            continue
+
+        if ref.node_index in inactive_nodes:
+            _record_proposal(ref, candidates, "inactive_node")
             continue
 
         if (

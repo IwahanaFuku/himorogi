@@ -26,6 +26,10 @@ Design guarantees:
   overwrites existing firstPerson annotations or SpringBone colliders (reports
   them as ``existing`` / "既存あり"), and never overwrites input files in CLI
   or file mode.
+- Optional geometry summary JSON input (``schema_version: 1``) allows
+  buffer-less glTF inputs to estimate SpringBone body colliders for summarized
+  humanoid bones while leaving uncovered items degraded with
+  ``missing_buffer_data``.
 - Out of scope: SpringBone joint/stiffness tuning and skirt/cloth collider
   heuristics (basic arm / leg / torso body colliders only).
 """
@@ -48,6 +52,10 @@ import glb_io
 
 REPORT_SCHEMA_VERSION = 1
 CONFIG_SCHEMA_VERSIONS = frozenset({1})
+GEOMETRY_SUMMARY_SCHEMA_VERSION = 1
+GEOMETRY_SUMMARY_SCHEMA_VERSIONS = frozenset({1})
+GEOMETRY_SUMMARY_TOP_LEVEL_KEYS = frozenset({"schema_version", "description", "bones"})
+GEOMETRY_SUMMARY_BONE_KEYS = frozenset({"raw_radius_m", "local_offset", "vertex_count"})
 DEFAULT_CONFIG_PATH = (
     Path(__file__).resolve().parent / "rules" / "annotate_thresholds.json"
 )
@@ -309,6 +317,67 @@ _REGION_GROUP_NAMES: dict[str, str] = {
     "right_leg": "auto_right_leg",
 }
 
+GEOMETRY_SUMMARY_ALLOWED_BONES: frozenset[str] = frozenset(
+    str(slot["bone"]) for slot in _COLLIDER_SLOTS
+)
+_BONE_TO_COLLIDER_SLOT: dict[str, str] = {
+    str(slot["bone"]): str(slot["slot"]) for slot in _COLLIDER_SLOTS
+}
+
+# Formal minimal schema definition for optional per-bone geometry summary JSON.
+# Derived strictly from the mesh-vertex quantities consumed by
+# ``_estimate_capsule_collider`` and ``_estimate_sphere_collider``:
+#   - ``raw_radius_m`` (required): pre-margin radial estimate in meters (> 0)
+#   - ``local_offset`` (optional): [x, y, z] offset in bone-local coordinates
+#     (capsule ``local_axis_offset`` / sphere ``local_centroid_offset``;
+#     defaults to [0.0, 0.0, 0.0] when omitted)
+#   - ``vertex_count`` (optional): summarized weighted vertex sample count
+#     (integer >= 1; checked against ``colliders.min_vertex_count`` when given)
+GEOMETRY_SUMMARY_SCHEMA_SPEC: dict[str, Any] = {
+    "schema_version": GEOMETRY_SUMMARY_SCHEMA_VERSION,
+    "top_level": {
+        "required": ["schema_version", "bones"],
+        "optional": ["description"],
+        "additional_properties": False,
+    },
+    "bones": {
+        "allowed_keys": sorted(GEOMETRY_SUMMARY_ALLOWED_BONES),
+        "entry": {
+            "required": {
+                "raw_radius_m": {
+                    "type": "number",
+                    "exclusive_minimum": 0.0,
+                    "unit": "meters",
+                    "description": (
+                        "Estimated raw radial distance in meters before "
+                        "annotate_thresholds margin, padding, and clamp."
+                    ),
+                },
+            },
+            "optional": {
+                "local_offset": {
+                    "type": "array[number, 3]",
+                    "default": [0.0, 0.0, 0.0],
+                    "unit": "bone_local",
+                    "description": (
+                        "Optional 3D offset [x, y, z] in the bone's local "
+                        "coordinate space (capsule axis offset or sphere centroid)."
+                    ),
+                },
+                "vertex_count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": (
+                        "Optional count of weighted mesh vertices summarized for "
+                        "this bone (checked against colliders.min_vertex_count)."
+                    ),
+                },
+            },
+            "additional_properties": False,
+        },
+    },
+}
+
 
 class AnnotateError(ValueError):
     """Base exception for VRM auto-annotation errors."""
@@ -320,6 +389,10 @@ class AnnotateInputError(AnnotateError):
 
 class AnnotateConfigError(AnnotateError):
     """Raised when external threshold configuration cannot be loaded or validated."""
+
+
+class AnnotateGeometrySummaryError(AnnotateError):
+    """Raised when geometry summary input cannot be loaded or fails schema validation."""
 
 
 def _is_int(value: Any) -> bool:
@@ -679,6 +752,171 @@ def load_thresholds(
         ) from exc
     validated = validate_thresholds(raw_data)
     return validated, str(path.resolve())
+
+
+# ---------------------------------------------------------------------------
+# Optional geometry summary JSON loading & strict schema validation
+# ---------------------------------------------------------------------------
+
+
+def validate_geometry_summary(summary: Any) -> dict[str, Any]:
+    """Validate a per-bone geometry summary JSON dict and return a normalized copy.
+
+    Strictly rejects unknown keys, wrong types, non-finite numbers, invalid
+    ranges, and missing required fields with ``AnnotateGeometrySummaryError``.
+    Never mutates ``summary``.
+    """
+    if not isinstance(summary, Mapping):
+        raise AnnotateGeometrySummaryError(
+            "Invalid geometry summary: root must be a JSON object, "
+            f"got {type(summary).__name__}."
+        )
+
+    unknown_top = sorted(
+        str(k) for k in summary.keys() if k not in GEOMETRY_SUMMARY_TOP_LEVEL_KEYS
+    )
+    if unknown_top:
+        raise AnnotateGeometrySummaryError(
+            f"Invalid geometry summary: unknown top-level key(s) {unknown_top}; "
+            f"allowed keys: {sorted(GEOMETRY_SUMMARY_TOP_LEVEL_KEYS)}."
+        )
+
+    if "schema_version" not in summary:
+        raise AnnotateGeometrySummaryError(
+            "Invalid geometry summary: missing required field 'schema_version'."
+        )
+    sv = summary["schema_version"]
+    if not _is_int(sv) or int(sv) not in GEOMETRY_SUMMARY_SCHEMA_VERSIONS:
+        raise AnnotateGeometrySummaryError(
+            f"Invalid geometry summary: unsupported schema_version {sv!r}; "
+            f"supported: {sorted(GEOMETRY_SUMMARY_SCHEMA_VERSIONS)}."
+        )
+
+    if "description" in summary and not isinstance(summary["description"], str):
+        raise AnnotateGeometrySummaryError(
+            "Invalid geometry summary at 'description': expected string, "
+            f"got {type(summary['description']).__name__}."
+        )
+
+    if "bones" not in summary:
+        raise AnnotateGeometrySummaryError(
+            "Invalid geometry summary: missing required field 'bones'."
+        )
+    bones_raw = summary["bones"]
+    if not isinstance(bones_raw, Mapping):
+        raise AnnotateGeometrySummaryError(
+            "Invalid geometry summary at 'bones': expected JSON object, "
+            f"got {type(bones_raw).__name__}."
+        )
+
+    normalized_bones: dict[str, dict[str, Any]] = {}
+    for bone_name, bone_entry in bones_raw.items():
+        if not isinstance(bone_name, str) or bone_name not in GEOMETRY_SUMMARY_ALLOWED_BONES:
+            raise AnnotateGeometrySummaryError(
+                f"Invalid geometry summary: unknown bone key {bone_name!r} in 'bones'; "
+                f"allowed collider bones: {sorted(GEOMETRY_SUMMARY_ALLOWED_BONES)}."
+            )
+        if not isinstance(bone_entry, Mapping):
+            raise AnnotateGeometrySummaryError(
+                f"Invalid geometry summary at 'bones.{bone_name}': expected JSON object, "
+                f"got {type(bone_entry).__name__}."
+            )
+        unknown_bone_keys = sorted(
+            str(k) for k in bone_entry.keys() if k not in GEOMETRY_SUMMARY_BONE_KEYS
+        )
+        if unknown_bone_keys:
+            raise AnnotateGeometrySummaryError(
+                f"Invalid geometry summary at 'bones.{bone_name}': unknown key(s) "
+                f"{unknown_bone_keys}; allowed keys: {sorted(GEOMETRY_SUMMARY_BONE_KEYS)}."
+            )
+
+        if "raw_radius_m" not in bone_entry:
+            raise AnnotateGeometrySummaryError(
+                f"Invalid geometry summary at 'bones.{bone_name}': "
+                "missing required field 'raw_radius_m'."
+            )
+        raw_r = bone_entry["raw_radius_m"]
+        if not _is_number(raw_r) or float(raw_r) <= 0.0:
+            raise AnnotateGeometrySummaryError(
+                f"Invalid geometry summary at 'bones.{bone_name}.raw_radius_m': "
+                f"expected finite number > 0, got {raw_r!r}."
+            )
+        norm_entry: dict[str, Any] = {"raw_radius_m": float(raw_r)}
+
+        if "local_offset" in bone_entry:
+            lo = bone_entry["local_offset"]
+            if (
+                not isinstance(lo, list)
+                or len(lo) != 3
+                or not all(_is_number(v) for v in lo)
+            ):
+                raise AnnotateGeometrySummaryError(
+                    f"Invalid geometry summary at 'bones.{bone_name}.local_offset': "
+                    f"expected list of 3 finite numbers, got {lo!r}."
+                )
+            norm_entry["local_offset"] = [float(lo[0]), float(lo[1]), float(lo[2])]
+
+        if "vertex_count" in bone_entry:
+            vc = bone_entry["vertex_count"]
+            if not _is_int(vc) or int(vc) < 1:
+                raise AnnotateGeometrySummaryError(
+                    f"Invalid geometry summary at 'bones.{bone_name}.vertex_count': "
+                    f"expected integer >= 1, got {vc!r}."
+                )
+            norm_entry["vertex_count"] = int(vc)
+
+        normalized_bones[bone_name] = norm_entry
+
+    normalized: dict[str, Any] = {
+        "schema_version": int(sv),
+        "bones": normalized_bones,
+    }
+    if "description" in summary:
+        normalized["description"] = str(summary["description"])
+    return normalized
+
+
+def load_geometry_summary(
+    summary_path: str | Path,
+) -> tuple[dict[str, Any], str]:
+    """Load and validate a geometry summary JSON file.
+
+    Returns ``(validated_summary, resolved_path_str)``.
+    """
+    path = Path(summary_path)
+    if not path.is_file():
+        raise AnnotateGeometrySummaryError(
+            f"Geometry summary file not found: {path}"
+        )
+    try:
+        raw_text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise AnnotateGeometrySummaryError(
+            f"Failed to read geometry summary '{path}': {exc}"
+        ) from exc
+    try:
+        raw_data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise AnnotateGeometrySummaryError(
+            f"Invalid JSON in geometry summary '{path}': {exc}"
+        ) from exc
+    validated = validate_geometry_summary(raw_data)
+    return validated, str(path.resolve())
+
+
+def _resolve_geometry_summary(
+    geometry_summary: Mapping[str, Any] | str | Path | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    if geometry_summary is None:
+        return None, None
+    if isinstance(geometry_summary, (str, Path)):
+        return load_geometry_summary(geometry_summary)
+    if isinstance(geometry_summary, Mapping):
+        return validate_geometry_summary(geometry_summary), "<in-memory>"
+    raise AnnotateGeometrySummaryError(
+        "Invalid geometry_summary: expected dict (Mapping), file path, or None, "
+        f"got {type(geometry_summary).__name__}."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1120,6 +1358,11 @@ def _read_accessor(
         )
 
     bv_idx = acc.get("bufferView")
+    if bv_idx is None:
+        # Metadata-only accessor without a backing bufferView (e.g., buffer-less
+        # editor descriptor JSON). Metadata was validated above; return None so
+        # callers can degrade geometry-dependent items cleanly with a reason.
+        return None
     if (
         not isinstance(buffer_views, list)
         or not _is_int(bv_idx)
@@ -1341,6 +1584,8 @@ def _primitive_weight_sets(
     gltf: Mapping[str, Any],
     prim: Mapping[str, Any],
     decoded_buffers: Sequence[bytes | None],
+    *,
+    missing_weight_accessors: set[int] | None = None,
 ) -> tuple[
     list[tuple[float, float, float]] | None,
     list[tuple[list[tuple[int, int, int, int]], list[tuple[float, float, float, float]]]],
@@ -1381,9 +1626,11 @@ def _primitive_weight_sets(
         tuple[list[tuple[int, int, int, int]], list[tuple[float, float, float, float]]]
     ] = []
     for set_id in common_sets:
+        j_acc_idx = joint_accs[set_id]
+        w_acc_idx = weight_accs[set_id]
         j_raw = _read_accessor(
             gltf,
-            joint_accs[set_id],
+            j_acc_idx,
             decoded_buffers,
             expected_types=frozenset({"VEC4"}),
             allowed_components=frozenset(
@@ -1392,7 +1639,7 @@ def _primitive_weight_sets(
         )
         w_raw = _read_accessor(
             gltf,
-            weight_accs[set_id],
+            w_acc_idx,
             decoded_buffers,
             expected_types=frozenset({"VEC4"}),
             allowed_components=frozenset(
@@ -1401,6 +1648,11 @@ def _primitive_weight_sets(
             force_normalize_int=True,
         )
         if j_raw is None or w_raw is None:
+            if missing_weight_accessors is not None:
+                if j_raw is None and _is_int(j_acc_idx):
+                    missing_weight_accessors.add(int(j_acc_idx))
+                if w_raw is None and _is_int(w_acc_idx):
+                    missing_weight_accessors.add(int(w_acc_idx))
             continue
         if len(j_raw) != len(w_raw):
             raise AnnotateInputError(
@@ -1489,16 +1741,24 @@ def _compute_mesh_head_dominance(
         total_weight_sum = 0.0
         head_weight_sum = 0.0
         weight_by_node: dict[int, float] = {}
+        missing_weight_accessors: set[int] = set()
 
         for p_idx, prim in enumerate(primitives):
             if not isinstance(prim, Mapping):
                 raise AnnotateInputError(
                     f"Invalid glTF input: meshes[{mesh_idx}].primitives[{p_idx}] must be an object."
                 )
-            positions, jw_pairs = _primitive_weight_sets(gltf, prim, decoded_buffers)
+            positions, jw_pairs = _primitive_weight_sets(
+                gltf,
+                prim,
+                decoded_buffers,
+                missing_weight_accessors=missing_weight_accessors,
+            )
             if not jw_pairs:
                 if positions is not None:
                     total_vertices += len(positions)
+                else:
+                    total_vertices += _count_mesh_vertices(gltf, [prim], decoded_buffers)
                 continue
             v_count = len(jw_pairs[0][0])
             total_vertices += v_count
@@ -1530,6 +1790,24 @@ def _compute_mesh_head_dominance(
                     head_weight_sum += v_head
                     if (v_head / v_total) >= 0.5:
                         head_dominant_vertices += 1
+
+        if missing_weight_accessors:
+            return {
+                "method": "missing_buffer_data",
+                "head_weight_ratio": None,
+                "head_dominant_vertex_ratio": None,
+                "total_vertices": total_vertices,
+                "weighted_vertices": weighted_vertices,
+                "head_weight_sum": 0.0,
+                "total_weight_sum": 0.0,
+                "top_bone_weights": [],
+                "buffer_data_available": False,
+                "missing_buffer_accessors": sorted(missing_weight_accessors),
+                "detail": (
+                    "Skin weight accessors have no backing buffer data; "
+                    "head-bone weight dominance cannot be computed."
+                ),
+            }
 
         if total_weight_sum <= weight_eps:
             return {
@@ -1820,6 +2098,11 @@ def _generate_first_person_annotations(
 
         if ratio is None:
             count_needs_confirm += 1
+            fp_reason = (
+                "missing_buffer_data"
+                if basis.get("method") == "missing_buffer_data"
+                else "no_skin_weights_or_bone_parent"
+            )
             items.append(
                 {
                     "node": n_idx,
@@ -1830,7 +2113,7 @@ def _generate_first_person_annotations(
                     "status_label_ja": "要確認",
                     "assigned_type": None,
                     "existing_type": None,
-                    "reason": "no_skin_weights_or_bone_parent",
+                    "reason": fp_reason,
                     "basis": basis,
                 }
             )
@@ -2332,6 +2615,284 @@ def _estimate_sphere_collider(
     return collider, basis, reason
 
 
+def _estimate_capsule_collider_from_summary(
+    *,
+    bone_name: str,
+    start_node: int,
+    end_node: int,
+    bone_summary: Mapping[str, Any],
+    world_matrices: Sequence[list[float]],
+    world_inv_cache: dict[int, list[float]],
+    col_cfg: Mapping[str, Any],
+    part_cfg: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any], str]:
+    """Estimate a VRM 1.0 capsule collider from a per-bone geometry summary entry."""
+    w_start = world_matrices[start_node]
+    w_end = world_matrices[end_node]
+    w_inv = world_inv_cache.get(start_node)
+    if w_inv is None:
+        w_inv = _mat4_inverse(w_start)
+        world_inv_cache[start_node] = w_inv
+
+    p_end_world = (w_end[12], w_end[13], w_end[14])
+    b_local = _mat4_transform_point(w_inv, p_end_world)
+    seg_len_local = _vec3_norm(b_local)
+    node_scale = _mat4_avg_scale(w_start)
+    seg_len_m = seg_len_local * node_scale
+    min_seg_len_m = float(col_cfg["min_segment_length_m"])
+    summary_key = f"bones.{bone_name}"
+    summary_v_count: int | None = bone_summary.get("vertex_count")
+
+    if seg_len_m < min_seg_len_m or seg_len_local <= _VECTOR_EPS:
+        return (
+            None,
+            {
+                "estimation_method": "zero_length_segment",
+                "buffer_data_available": False,
+                "geometry_summary_key": summary_key,
+                "vertex_count_total_weighted": summary_v_count or 0,
+                "vertex_count_used": 0,
+                "segment_length_m": _round_float(seg_len_m),
+                "min_segment_length_m": min_seg_len_m,
+            },
+            "zero_length_segment",
+        )
+
+    min_v = int(col_cfg["min_vertex_count"])
+    if summary_v_count is not None and summary_v_count < min_v:
+        return (
+            None,
+            {
+                "estimation_method": "insufficient_summary_vertices",
+                "buffer_data_available": False,
+                "geometry_summary_key": summary_key,
+                "geometry_summary_fields_used": ["vertex_count"],
+                "geometry_summary_values": {"vertex_count": summary_v_count},
+                "vertex_count_total_weighted": summary_v_count,
+                "vertex_count_used": 0,
+                "min_vertex_count": min_v,
+                "segment_length_m": _round_float(seg_len_m),
+                "detail": (
+                    f"Geometry summary entry '{summary_key}' reports "
+                    f"vertex_count={summary_v_count}, below configured "
+                    f"min_vertex_count={min_v}."
+                ),
+            },
+            "insufficient_summary_vertices",
+        )
+
+    raw_radius_m = float(bone_summary["raw_radius_m"])
+    has_local_offset = "local_offset" in bone_summary
+    if has_local_offset:
+        lo = bone_summary["local_offset"]
+        bar_r = (float(lo[0]), float(lo[1]), float(lo[2]))
+    else:
+        bar_r = (0.0, 0.0, 0.0)
+
+    fields_used: list[str] = ["raw_radius_m"]
+    summary_values_used: dict[str, Any] = {
+        "raw_radius_m": _round_float(raw_radius_m),
+    }
+    if has_local_offset:
+        fields_used.append("local_offset")
+        summary_values_used["local_offset"] = _round_vec3(bar_r)
+    if summary_v_count is not None:
+        fields_used.append("vertex_count")
+        summary_values_used["vertex_count"] = summary_v_count
+
+    inset_ratio = float(col_cfg["capsule_end_inset_ratio"])
+    unclamped_m, final_m, clamped = _apply_radius_margin_and_clamp(raw_radius_m, part_cfg)
+    final_local = final_m / node_scale
+
+    offset_local = _vec3_add(bar_r, _vec3_scale(b_local, inset_ratio))
+    tail_local = _vec3_add(bar_r, _vec3_scale(b_local, 1.0 - inset_ratio))
+
+    collider = {
+        "node": start_node,
+        "shape": {
+            "capsule": {
+                "offset": _round_vec3(offset_local),
+                "tail": _round_vec3(tail_local),
+                "radius": _round_float(final_local),
+            }
+        },
+    }
+    basis = {
+        "estimation_method": "geometry_summary",
+        "buffer_data_available": False,
+        "geometry_summary_key": summary_key,
+        "geometry_summary_fields_used": fields_used,
+        "geometry_summary_values": summary_values_used,
+        "vertex_count_total_weighted": summary_v_count,
+        "vertex_count_used": summary_v_count,
+        "segment_length_m": _round_float(seg_len_m),
+        "raw_radius_m": _round_float(raw_radius_m),
+        "radius_margin_ratio": float(part_cfg["radius_margin_ratio"]),
+        "radius_padding_m": float(part_cfg["radius_padding_m"]),
+        "unclamped_radius_m": _round_float(unclamped_m),
+        "final_radius_m": _round_float(final_m),
+        "clamped": clamped,
+        "min_radius_m": float(part_cfg["min_radius_m"]),
+        "max_radius_m": float(part_cfg["max_radius_m"]),
+        "local_axis_offset": _round_vec3(bar_r),
+        "capsule_end_inset_ratio": inset_ratio,
+        "node_scale": _round_float(node_scale),
+    }
+    return collider, basis, "estimated_from_geometry_summary"
+
+
+def _estimate_sphere_collider_from_summary(
+    *,
+    bone_name: str,
+    start_node: int,
+    ref_end_node: int | None,
+    bone_summary: Mapping[str, Any],
+    world_matrices: Sequence[list[float]],
+    world_inv_cache: dict[int, list[float]],
+    col_cfg: Mapping[str, Any],
+    part_cfg: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any], str]:
+    """Estimate a VRM 1.0 sphere collider from a per-bone geometry summary entry."""
+    w_start = world_matrices[start_node]
+    w_inv = world_inv_cache.get(start_node)
+    if w_inv is None:
+        w_inv = _mat4_inverse(w_start)
+        world_inv_cache[start_node] = w_inv
+
+    node_scale = _mat4_avg_scale(w_start)
+    ref_seg_len_m: float | None = None
+    if ref_end_node is not None:
+        w_end = world_matrices[ref_end_node]
+        ref_b_local = _mat4_transform_point(w_inv, (w_end[12], w_end[13], w_end[14]))
+        ref_seg_len_m = _vec3_norm(ref_b_local) * node_scale
+
+    summary_key = f"bones.{bone_name}"
+    summary_v_count: int | None = bone_summary.get("vertex_count")
+    min_v = int(col_cfg["min_vertex_count"])
+    if summary_v_count is not None and summary_v_count < min_v:
+        return (
+            None,
+            {
+                "estimation_method": "insufficient_summary_vertices",
+                "buffer_data_available": False,
+                "geometry_summary_key": summary_key,
+                "geometry_summary_fields_used": ["vertex_count"],
+                "geometry_summary_values": {"vertex_count": summary_v_count},
+                "vertex_count_total_weighted": summary_v_count,
+                "vertex_count_used": 0,
+                "min_vertex_count": min_v,
+                "reference_segment_length_m": (
+                    _round_float(ref_seg_len_m) if ref_seg_len_m is not None else None
+                ),
+                "detail": (
+                    f"Geometry summary entry '{summary_key}' reports "
+                    f"vertex_count={summary_v_count}, below configured "
+                    f"min_vertex_count={min_v}."
+                ),
+            },
+            "insufficient_summary_vertices",
+        )
+
+    raw_radius_m = float(bone_summary["raw_radius_m"])
+    has_local_offset = "local_offset" in bone_summary
+    if has_local_offset:
+        lo = bone_summary["local_offset"]
+        center_local = (float(lo[0]), float(lo[1]), float(lo[2]))
+    else:
+        center_local = (0.0, 0.0, 0.0)
+
+    fields_used: list[str] = ["raw_radius_m"]
+    summary_values_used: dict[str, Any] = {
+        "raw_radius_m": _round_float(raw_radius_m),
+    }
+    if has_local_offset:
+        fields_used.append("local_offset")
+        summary_values_used["local_offset"] = _round_vec3(center_local)
+    if summary_v_count is not None:
+        fields_used.append("vertex_count")
+        summary_values_used["vertex_count"] = summary_v_count
+
+    unclamped_m, final_m, clamped = _apply_radius_margin_and_clamp(raw_radius_m, part_cfg)
+    final_local = final_m / node_scale
+
+    collider = {
+        "node": start_node,
+        "shape": {
+            "sphere": {
+                "offset": _round_vec3(center_local),
+                "radius": _round_float(final_local),
+            }
+        },
+    }
+    basis = {
+        "estimation_method": "geometry_summary",
+        "buffer_data_available": False,
+        "geometry_summary_key": summary_key,
+        "geometry_summary_fields_used": fields_used,
+        "geometry_summary_values": summary_values_used,
+        "vertex_count_total_weighted": summary_v_count,
+        "vertex_count_used": summary_v_count,
+        "reference_segment_length_m": (
+            _round_float(ref_seg_len_m) if ref_seg_len_m is not None else None
+        ),
+        "raw_radius_m": _round_float(raw_radius_m),
+        "radius_margin_ratio": float(part_cfg["radius_margin_ratio"]),
+        "radius_padding_m": float(part_cfg["radius_padding_m"]),
+        "unclamped_radius_m": _round_float(unclamped_m),
+        "final_radius_m": _round_float(final_m),
+        "clamped": clamped,
+        "min_radius_m": float(part_cfg["min_radius_m"]),
+        "max_radius_m": float(part_cfg["max_radius_m"]),
+        "local_centroid_offset": _round_vec3(center_local),
+        "node_scale": _round_float(node_scale),
+    }
+    return collider, basis, "estimated_from_geometry_summary"
+
+
+def _build_geometry_summary_report(
+    geom_summary: Mapping[str, Any],
+    geom_summary_source: str,
+    usage_by_bone: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    bones_provided = sorted(geom_summary["bones"].keys())
+    items: list[dict[str, Any]] = []
+    used_count = 0
+    unused_count = 0
+    for bone_name in bones_provided:
+        rec = usage_by_bone.get(bone_name)
+        if rec is None:
+            rec = {
+                "bone": bone_name,
+                "slot": _BONE_TO_COLLIDER_SLOT.get(bone_name),
+                "status": "unused",
+                "status_label_ja": "未使用",
+                "reason": "not_evaluated",
+                "collider_index": None,
+                "fields_used": [],
+                "values_used": {},
+            }
+        else:
+            rec = dict(rec)
+        if rec["status"] == "used":
+            used_count += 1
+        else:
+            unused_count += 1
+        items.append(rec)
+    return {
+        "schema_version": int(geom_summary["schema_version"]),
+        "source": geom_summary_source,
+        "description": geom_summary.get("description"),
+        "bones_provided": bones_provided,
+        "items": items,
+        "summary": {
+            "bones_provided": len(bones_provided),
+            "bones_used": used_count,
+            "bones_unused": unused_count,
+            "colliders_generated_from_summary": used_count,
+        },
+    }
+
+
 def _generate_spring_bone_colliders(
     result: dict[str, Any],
     *,
@@ -2344,6 +2905,10 @@ def _generate_spring_bone_colliders(
     bone_to_node: Mapping[str, int],
     all_bone_nodes: set[int],
     warnings: list[str],
+    is_bufferless_input: bool = False,
+    geometry_summary: Mapping[str, Any] | None = None,
+    has_real_vertex_buffers: bool = True,
+    summary_usage_out: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Generate VRMC_springBone body colliders without overwriting existing colliders."""
     exts = result.get("extensions") if isinstance(result.get("extensions"), Mapping) else {}
@@ -2403,7 +2968,35 @@ def _generate_spring_bone_colliders(
     count_generated = 0
     count_existing = 0
     count_skipped = 0
+    bufferless_skipped_count = 0
+    summary_skipped_count = 0
     generated_by_shape: dict[str, int] = {"capsule": 0, "sphere": 0}
+    summary_bones: Mapping[str, Mapping[str, Any]] = (
+        geometry_summary["bones"] if geometry_summary is not None else {}
+    )
+
+    def _record_summary_usage(
+        b_name: str,
+        s_name: str,
+        status: str,
+        reason: str,
+        *,
+        collider_index: int | None = None,
+        fields_used: Sequence[str] = (),
+        values_used: Mapping[str, Any] | None = None,
+    ) -> None:
+        if summary_usage_out is None or b_name not in summary_bones:
+            return
+        summary_usage_out[b_name] = {
+            "bone": b_name,
+            "slot": s_name,
+            "status": status,
+            "status_label_ja": "使用" if status == "used" else "未使用",
+            "reason": reason,
+            "collider_index": collider_index,
+            "fields_used": list(fields_used),
+            "values_used": copy.deepcopy(dict(values_used)) if values_used else {},
+        }
 
     for slot in _COLLIDER_SLOTS:
         slot_name = str(slot["slot"])
@@ -2415,6 +3008,7 @@ def _generate_spring_bone_colliders(
 
         start_node = bone_to_node.get(bone_name)
         if start_node is None:
+            _record_summary_usage(bone_name, slot_name, "unused", "bone_not_in_model")
             if slot.get("optional_if_bone_missing"):
                 continue
             count_skipped += 1
@@ -2458,6 +3052,7 @@ def _generate_spring_bone_colliders(
 
         # Respect existing colliders on this bone node
         if start_node in existing_by_node or start_node in existing_vrm0_nodes:
+            _record_summary_usage(bone_name, slot_name, "unused", "existing_collider")
             ex_indices = list(existing_by_node.get(start_node, []))
             ex_shapes = [
                 copy.deepcopy(existing_colliders_list[i].get("shape"))
@@ -2502,9 +3097,42 @@ def _generate_spring_bone_colliders(
             continue
 
         verts = bone_local_vertices.get(start_node, [])
-        if shape_type == "capsule":
-            if end_node is None:
+        if shape_type == "capsule" and end_node is None:
+            _record_summary_usage(bone_name, slot_name, "unused", "missing_end_bone")
+            count_skipped += 1
+            items.append(
+                {
+                    "slot": slot_name,
+                    "region": region,
+                    "part_category": part_cat,
+                    "node": start_node,
+                    "node_name": start_node_name,
+                    "bone": bone_name,
+                    "end_node": None,
+                    "end_bone": None,
+                    "shape_type": shape_type,
+                    "status": "skipped",
+                    "status_label_ja": "スキップ",
+                    "collider_index": None,
+                    "existing_collider_indices": [],
+                    "collider": None,
+                    "reason": "missing_end_bone",
+                    "basis": {
+                        "estimation_method": "missing_bone",
+                        "missing_end_bone_candidates": list(
+                            slot["end_bone_candidates"]
+                        ),
+                    },
+                }
+            )
+            continue
+
+        used_geometry_summary = False
+        if not has_real_vertex_buffers and geometry_summary is not None:
+            bone_summary = summary_bones.get(bone_name)
+            if bone_summary is None:
                 count_skipped += 1
+                bufferless_skipped_count += 1
                 items.append(
                     {
                         "slot": slot_name,
@@ -2513,36 +3141,56 @@ def _generate_spring_bone_colliders(
                         "node": start_node,
                         "node_name": start_node_name,
                         "bone": bone_name,
-                        "end_node": None,
-                        "end_bone": None,
+                        "end_node": end_node,
+                        "end_bone": end_bone_name,
                         "shape_type": shape_type,
                         "status": "skipped",
                         "status_label_ja": "スキップ",
                         "collider_index": None,
                         "existing_collider_indices": [],
                         "collider": None,
-                        "reason": "missing_end_bone",
+                        "reason": "missing_buffer_data",
                         "basis": {
-                            "estimation_method": "missing_bone",
-                            "missing_end_bone_candidates": list(
-                                slot["end_bone_candidates"]
+                            "estimation_method": "missing_buffer_data",
+                            "vertex_count_total_weighted": 0,
+                            "vertex_count_used": 0,
+                            "buffer_data_available": False,
+                            "detail": (
+                                "Input glTF has no vertex buffer data and the supplied "
+                                f"geometry summary does not contain 'bones.{bone_name}'."
                             ),
                         },
                     }
                 )
                 continue
 
-            collider_obj, basis, reason = _estimate_capsule_collider(
-                start_node=start_node,
-                end_node=end_node,
-                vertices_local=verts,
-                world_matrices=world_matrices,
-                world_inv_cache=world_inv_cache,
-                col_cfg=col_cfg,
-                part_cfg=part_cfg,
-            )
+            if shape_type == "capsule":
+                collider_obj, basis, reason = _estimate_capsule_collider_from_summary(
+                    bone_name=bone_name,
+                    start_node=start_node,
+                    end_node=end_node,
+                    bone_summary=bone_summary,
+                    world_matrices=world_matrices,
+                    world_inv_cache=world_inv_cache,
+                    col_cfg=col_cfg,
+                    part_cfg=part_cfg,
+                )
+            else:
+                collider_obj, basis, reason = _estimate_sphere_collider_from_summary(
+                    bone_name=bone_name,
+                    start_node=start_node,
+                    ref_end_node=end_node,
+                    bone_summary=bone_summary,
+                    world_matrices=world_matrices,
+                    world_inv_cache=world_inv_cache,
+                    col_cfg=col_cfg,
+                    part_cfg=part_cfg,
+                )
+
             if collider_obj is None:
                 count_skipped += 1
+                summary_skipped_count += 1
+                _record_summary_usage(bone_name, slot_name, "unused", reason)
                 items.append(
                     {
                         "slot": slot_name,
@@ -2564,18 +3212,100 @@ def _generate_spring_bone_colliders(
                     }
                 )
                 continue
-        else:
-            collider_obj, basis, reason = _estimate_sphere_collider(
-                start_node=start_node,
-                ref_end_node=end_node,
-                vertices_local=verts,
-                world_matrices=world_matrices,
-                world_inv_cache=world_inv_cache,
-                col_cfg=col_cfg,
-                part_cfg=part_cfg,
+            used_geometry_summary = True
+        elif is_bufferless_input:
+            count_skipped += 1
+            bufferless_skipped_count += 1
+            items.append(
+                {
+                    "slot": slot_name,
+                    "region": region,
+                    "part_category": part_cat,
+                    "node": start_node,
+                    "node_name": start_node_name,
+                    "bone": bone_name,
+                    "end_node": end_node,
+                    "end_bone": end_bone_name,
+                    "shape_type": shape_type,
+                    "status": "skipped",
+                    "status_label_ja": "スキップ",
+                    "collider_index": None,
+                    "existing_collider_indices": [],
+                    "collider": None,
+                    "reason": "missing_buffer_data",
+                    "basis": {
+                        "estimation_method": "missing_buffer_data",
+                        "vertex_count_total_weighted": 0,
+                        "vertex_count_used": 0,
+                        "buffer_data_available": False,
+                        "detail": (
+                            "Input glTF has metadata-only accessors without buffer data; "
+                            "mesh geometry is unavailable for body collider estimation."
+                        ),
+                    },
+                }
             )
+            continue
+        else:
+            if geometry_summary is not None:
+                _record_summary_usage(
+                    bone_name, slot_name, "unused", "real_buffer_available"
+                )
+            if shape_type == "capsule":
+                collider_obj, basis, reason = _estimate_capsule_collider(
+                    start_node=start_node,
+                    end_node=end_node,
+                    vertices_local=verts,
+                    world_matrices=world_matrices,
+                    world_inv_cache=world_inv_cache,
+                    col_cfg=col_cfg,
+                    part_cfg=part_cfg,
+                )
+                if collider_obj is None:
+                    count_skipped += 1
+                    items.append(
+                        {
+                            "slot": slot_name,
+                            "region": region,
+                            "part_category": part_cat,
+                            "node": start_node,
+                            "node_name": start_node_name,
+                            "bone": bone_name,
+                            "end_node": end_node,
+                            "end_bone": end_bone_name,
+                            "shape_type": shape_type,
+                            "status": "skipped",
+                            "status_label_ja": "スキップ",
+                            "collider_index": None,
+                            "existing_collider_indices": [],
+                            "collider": None,
+                            "reason": reason,
+                            "basis": basis,
+                        }
+                    )
+                    continue
+            else:
+                collider_obj, basis, reason = _estimate_sphere_collider(
+                    start_node=start_node,
+                    ref_end_node=end_node,
+                    vertices_local=verts,
+                    world_matrices=world_matrices,
+                    world_inv_cache=world_inv_cache,
+                    col_cfg=col_cfg,
+                    part_cfg=part_cfg,
+                )
 
         new_idx = base_collider_count + len(new_colliders)
+        if used_geometry_summary:
+            _record_summary_usage(
+                bone_name,
+                slot_name,
+                "used",
+                reason,
+                collider_index=new_idx,
+                fields_used=basis["geometry_summary_fields_used"],
+                values_used=basis["geometry_summary_values"],
+            )
         new_colliders.append(collider_obj)
         region_new_indices.setdefault(region, []).append(new_idx)
         count_generated += 1
@@ -2661,7 +3391,12 @@ def _generate_spring_bone_colliders(
                 )
         _ensure_extension_used(result, SPRING_BONE_EXTENSION_NAME)
 
-    if count_generated == 0 and count_existing == 0:
+    if (
+        count_generated == 0
+        and count_existing == 0
+        and bufferless_skipped_count == 0
+        and summary_skipped_count == 0
+    ):
         warnings.append(
             "No arm, leg, or torso humanoid bones were resolved; no SpringBone colliders generated."
         )
@@ -2697,11 +3432,16 @@ def annotate_gltf(
     config_path: str | Path | None = None,
     generate_first_person: bool = True,
     generate_colliders: bool = True,
+    geometry_summary: Mapping[str, Any] | str | Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Generate VRM 1.0 firstPerson meshAnnotations and SpringBone body colliders.
 
-    Returns ``(annotated_gltf, basis_report)``. Neither ``gltf`` nor ``config``
-    is ever mutated.
+    Optionally accepts ``geometry_summary`` (a validated ``schema_version: 1``
+    dict or path to a JSON file) to estimate SpringBone body colliders on
+    buffer-less glTF inputs.
+
+    Returns ``(annotated_gltf, basis_report)``. Neither ``gltf``, ``config``,
+    nor ``geometry_summary`` is ever mutated.
     """
     if config is not None and config_path is not None:
         raise AnnotateConfigError(
@@ -2723,6 +3463,8 @@ def annotate_gltf(
         cfg_source = "<in-memory>"
     else:
         cfg, cfg_source = load_thresholds(config_path)
+
+    geom_summary, geom_summary_source = _resolve_geometry_summary(geometry_summary)
 
     # Deep-copy input immediately so caller's dict can never be mutated
     result: dict[str, Any] = copy.deepcopy(dict(gltf))
@@ -2748,13 +3490,55 @@ def annotate_gltf(
         head_subtree_nodes = []
     head_subtree_set = set(head_subtree_nodes)
 
+    has_glb_embedded_buffers = any(b is None for b in decoded_buffers)
+    has_any_buffer_bytes = any(b is not None for b in decoded_buffers)
+    accessors_list = result.get("accessors", [])
+    bufferless_accessor_indices = [
+        idx
+        for idx, acc in enumerate(accessors_list)
+        if acc.get("bufferView") is None
+    ]
+    is_bufferless_input = (
+        not has_any_buffer_bytes
+        and not has_glb_embedded_buffers
+        and len(bufferless_accessor_indices) > 0
+    )
+
     warnings: list[str] = []
-    if any(b is None for b in decoded_buffers):
+    if has_glb_embedded_buffers:
         warnings.append(
             "GLB embedded binary buffer detected (no data URI); vertex positions "
             "and skin weights are not read in JSON-dict mode, so collider radii "
             "use bone-length fallback and skinned mesh firstPerson classification "
             "falls back to needs_confirmation."
+        )
+    elif is_bufferless_input:
+        if geom_summary is not None:
+            warnings.append(
+                f"Buffer-less glTF input detected ({len(bufferless_accessor_indices)} "
+                "metadata-only accessor(s) without bufferView/buffer data); "
+                "SpringBone body collider slots covered by the supplied geometry "
+                "summary are estimated from it, while uncovered geometry-dependent "
+                "items are recorded with reason 'missing_buffer_data'."
+            )
+        else:
+            warnings.append(
+                f"Buffer-less glTF input detected ({len(bufferless_accessor_indices)} "
+                "metadata-only accessor(s) without bufferView/buffer data); "
+                "geometry-dependent items (skinned mesh firstPerson weight analysis "
+                "and vertex-based SpringBone body collider estimation) are recorded "
+                "with reason 'missing_buffer_data', while geometry-independent items "
+                "are processed normally."
+            )
+    elif bufferless_accessor_indices:
+        preview = ", ".join(str(i) for i in bufferless_accessor_indices[:8])
+        if len(bufferless_accessor_indices) > 8:
+            preview += ", ..."
+        warnings.append(
+            f"Detected {len(bufferless_accessor_indices)} accessor(s) without "
+            f"bufferView ([{preview}]); items depending on those accessors cannot "
+            "read binary geometry data and are recorded with reason "
+            "'missing_buffer_data'."
         )
 
     if generate_first_person:
@@ -2790,7 +3574,14 @@ def annotate_gltf(
             },
         }
 
+    summary_usage_by_bone: dict[str, dict[str, Any]] = {}
     if generate_colliders:
+        if has_any_buffer_bytes and geom_summary is not None and geom_summary["bones"]:
+            warnings.append(
+                "Geometry summary was supplied for an input with real vertex buffers; "
+                "vertex-based collider estimation took precedence and summary entries "
+                "were not applied."
+            )
         col_report = _generate_spring_bone_colliders(
             result,
             col_cfg=cfg["colliders"],
@@ -2802,8 +3593,24 @@ def annotate_gltf(
             bone_to_node=bone_to_node,
             all_bone_nodes=all_bone_nodes,
             warnings=warnings,
+            is_bufferless_input=is_bufferless_input,
+            geometry_summary=geom_summary,
+            has_real_vertex_buffers=has_any_buffer_bytes,
+            summary_usage_out=summary_usage_by_bone if geom_summary is not None else None,
         )
     else:
+        if geom_summary is not None:
+            for b_name in geom_summary["bones"]:
+                summary_usage_by_bone[b_name] = {
+                    "bone": b_name,
+                    "slot": _BONE_TO_COLLIDER_SLOT.get(b_name),
+                    "status": "unused",
+                    "status_label_ja": "未使用",
+                    "reason": "colliders_disabled",
+                    "collider_index": None,
+                    "fields_used": [],
+                    "values_used": {},
+                }
         col_report = {
             "enabled": False,
             "thresholds_used": copy.deepcopy(cfg["colliders"]),
@@ -2847,6 +3654,12 @@ def annotate_gltf(
             "colliders_skipped": col_s["skipped"],
         },
     }
+    if geom_summary is not None and geom_summary_source is not None:
+        report["geometry_summary"] = _build_geometry_summary_report(
+            geom_summary,
+            geom_summary_source,
+            summary_usage_by_bone,
+        )
     return result, report
 
 
@@ -2911,11 +3724,17 @@ def format_annotate_report_text(report: Mapping[str, Any]) -> str:
         for item in col_section.get("items", []):
             basis = item.get("basis", {})
             if item["status"] == "generated":
+                extra = ""
+                if basis.get("estimation_method") == "geometry_summary":
+                    extra = (
+                        f", summary={basis.get('geometry_summary_key')}"
+                        f", fields={basis.get('geometry_summary_fields_used')}"
+                    )
                 lines.append(
                     f"  - {item['slot']} [{item['shape_type']}] node={item['node']} ({item['bone']}): "
                     f"generated (自動生成) raw_r={basis.get('raw_radius_m')}m -> "
                     f"final_r={basis.get('final_radius_m')}m "
-                    f"(verts={basis.get('vertex_count_used')}, method={basis.get('estimation_method')})"
+                    f"(verts={basis.get('vertex_count_used')}, method={basis.get('estimation_method')}{extra})"
                 )
             elif item["status"] == "existing":
                 lines.append(
@@ -2926,6 +3745,31 @@ def format_annotate_report_text(report: Mapping[str, Any]) -> str:
                 lines.append(
                     f"  - {item['slot']} [{item['shape_type']}] bone={item['bone']}: "
                     f"skipped (スキップ) reason={item.get('reason')}"
+                )
+
+    if "geometry_summary" in report:
+        gs = report["geometry_summary"]
+        gs_s = gs.get("summary", {})
+        lines.append("")
+        lines.append("[Geometry Summary]")
+        lines.append(
+            f"  source={gs.get('source', '<unknown>')} "
+            f"(schema_version={gs.get('schema_version')}, "
+            f"used={gs_s.get('bones_used', 0)}, unused={gs_s.get('bones_unused', 0)})"
+        )
+        for gs_item in gs.get("items", []):
+            if gs_item.get("status") == "used":
+                lines.append(
+                    f"  - bones.{gs_item['bone']} ({gs_item.get('slot')}): "
+                    f"used ({gs_item.get('status_label_ja')}) "
+                    f"fields={gs_item.get('fields_used')} "
+                    f"values={gs_item.get('values_used')}"
+                )
+            else:
+                lines.append(
+                    f"  - bones.{gs_item['bone']} ({gs_item.get('slot')}): "
+                    f"unused ({gs_item.get('status_label_ja')}) "
+                    f"reason={gs_item.get('reason')}"
                 )
 
     warnings = report.get("warnings", [])
@@ -2954,18 +3798,20 @@ def annotate_file(
     config_path: str | Path | None = None,
     generate_first_person: bool = True,
     generate_colliders: bool = True,
+    geometry_summary: Mapping[str, Any] | str | Path | None = None,
     indent: int = 2,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Read a glTF JSON file, run auto-annotation, and write new output files.
 
-    Never overwrites ``input_path`` or ``config_path`` and writes no output
-    files if validation or annotation fails.
+    Never overwrites ``input_path``, ``config_path``, or ``geometry_summary``
+    and writes no output files if validation or annotation fails.
     """
     in_p = Path(input_path)
     out_p = Path(output_path)
     rep_p = Path(report_path) if report_path is not None else None
     txt_p = Path(text_report_path) if text_report_path is not None else None
     cfg_p = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    gs_p = Path(geometry_summary) if isinstance(geometry_summary, (str, Path)) else None
 
     if not in_p.is_file():
         raise AnnotateInputError(f"Input file not found: {in_p}")
@@ -2977,10 +3823,19 @@ def annotate_file(
         raise AnnotateInputError(
             f"Refusing to overwrite config file '{cfg_p}'; specify a distinct output path."
         )
+    if gs_p is not None and _same_path(out_p, gs_p):
+        raise AnnotateInputError(
+            f"Refusing to overwrite geometry summary file '{gs_p}'; specify a distinct output path."
+        )
     if rep_p is not None:
-        if _same_path(rep_p, in_p) or _same_path(rep_p, cfg_p) or _same_path(rep_p, out_p):
+        if (
+            _same_path(rep_p, in_p)
+            or _same_path(rep_p, cfg_p)
+            or _same_path(rep_p, out_p)
+            or (gs_p is not None and _same_path(rep_p, gs_p))
+        ):
             raise AnnotateInputError(
-                f"Report path '{rep_p}' must be distinct from input, output, and config paths."
+                f"Report path '{rep_p}' must be distinct from input, output, config, and geometry summary paths."
             )
     if txt_p is not None:
         if (
@@ -2988,9 +3843,10 @@ def annotate_file(
             or _same_path(txt_p, cfg_p)
             or _same_path(txt_p, out_p)
             or (rep_p is not None and _same_path(txt_p, rep_p))
+            or (gs_p is not None and _same_path(txt_p, gs_p))
         ):
             raise AnnotateInputError(
-                f"Text report path '{txt_p}' must be distinct from input, output, report, and config paths."
+                f"Text report path '{txt_p}' must be distinct from input, output, report, config, and geometry summary paths."
             )
 
     if glb_io.is_glb_path(in_p):
@@ -3004,6 +3860,7 @@ def annotate_file(
             config_path=config_path,
             generate_first_person=generate_first_person,
             generate_colliders=generate_colliders,
+            geometry_summary=geometry_summary,
         )
         report = dict(raw_report)
         if glb_doc.unknown_chunks:
@@ -3057,6 +3914,7 @@ def annotate_file(
         config_path=config_path,
         generate_first_person=generate_first_person,
         generate_colliders=generate_colliders,
+        geometry_summary=geometry_summary,
     )
 
     out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -3115,6 +3973,14 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help=f"External thresholds JSON config path (default: {DEFAULT_CONFIG_PATH}).",
     )
     parser.add_argument(
+        "--geometry-summary",
+        default=None,
+        help=(
+            "Optional per-bone geometry summary JSON path (schema_version 1) "
+            "for SpringBone body collider estimation on buffer-less glTF inputs."
+        ),
+    )
+    parser.add_argument(
         "--no-first-person",
         action="store_true",
         help="Disable firstPerson meshAnnotation generation.",
@@ -3163,6 +4029,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             config_path=args.config,
             generate_first_person=not args.no_first_person,
             generate_colliders=not args.no_colliders,
+            geometry_summary=args.geometry_summary,
             indent=args.indent,
         )
     except (AnnotateError, OSError) as exc:

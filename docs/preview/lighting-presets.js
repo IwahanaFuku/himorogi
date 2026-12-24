@@ -52,59 +52,59 @@ export const LIGHTING_PRESET_SPECS = {
 };
 
 export const IBL_PRESETS = [
-  { id: 'room', label: 'RoomEnvironment (既定・three.js標準)' },
-  { id: 'studio_soft', label: 'ソフトスタジオ (均等ソフトボックス)' },
-  { id: 'studio_warm', label: 'ウォームスタジオ (暖色キー + 寒色バウンス)' },
-  { id: 'daylight', label: 'デイライト (空光 + 地面反射)' },
-  { id: 'off', label: 'IBL OFF (環境マップ無効)' },
+  { id: 'room', label: '標準の室内' },
+  { id: 'studio_soft', label: 'やわらかいスタジオ' },
+  { id: 'studio_warm', label: '暖かいスタジオ' },
+  { id: 'daylight', label: '屋外' },
+  { id: 'off', label: '使わない' },
 ];
 
 export const BACKGROUND_PRESETS = [
-  { id: 'dark_studio', label: 'ダークスタジオ (既定)', mode: 'color', color: '#131722' },
-  { id: 'charcoal', label: 'チャコール', mode: 'color', color: '#232732' },
-  { id: 'mid_gray', label: 'ニュートラルグレー (50%)', mode: 'color', color: '#6e737d' },
-  { id: 'light_studio', label: 'ライトスタジオ', mode: 'color', color: '#e5e7eb' },
-  { id: 'white', label: '純白 (#FFFFFF)', mode: 'color', color: '#ffffff' },
-  { id: 'black', label: '純黒 (#000000)', mode: 'color', color: '#000000' },
-  { id: 'chroma_green', label: 'クロマキー緑 (#00B140)', mode: 'color', color: '#00b140' },
-  { id: 'chroma_blue', label: 'クロマキー青 (#0047BB)', mode: 'color', color: '#0047bb' },
+  { id: 'dark_studio', label: '暗いスタジオ', mode: 'color', color: '#131722' },
+  { id: 'charcoal', label: '濃い灰色', mode: 'color', color: '#232732' },
+  { id: 'mid_gray', label: '灰色', mode: 'color', color: '#6e737d' },
+  { id: 'light_studio', label: '明るいスタジオ', mode: 'color', color: '#e5e7eb' },
+  { id: 'white', label: '白', mode: 'color', color: '#ffffff' },
+  { id: 'black', label: '黒', mode: 'color', color: '#000000' },
+  { id: 'chroma_green', label: '合成用の緑', mode: 'color', color: '#00b140' },
+  { id: 'chroma_blue', label: '合成用の青', mode: 'color', color: '#0047bb' },
   {
     id: 'grad_dark',
-    label: 'グラデーション: ダークスタジオ',
+    label: 'グラデーション（暗い）',
     mode: 'gradient',
     topColor: '#1e293b',
     bottomColor: '#090d16',
   },
   {
     id: 'grad_sky',
-    label: 'グラデーション: ソフトスカイ',
+    label: 'グラデーション（空）',
     mode: 'gradient',
     topColor: '#60a5fa',
     bottomColor: '#e0f2fe',
   },
   {
     id: 'grad_sunset',
-    label: 'グラデーション: サンセット',
+    label: 'グラデーション（夕焼け）',
     mode: 'gradient',
     topColor: '#312e81',
     bottomColor: '#fb923c',
   },
   {
     id: 'grad_pastel',
-    label: 'グラデーション: パステルスタジオ',
+    label: 'グラデーション（淡い色）',
     mode: 'gradient',
     topColor: '#f5d0fe',
     bottomColor: '#dbeafe',
   },
   {
     id: 'transparent',
-    label: '透過背景プレビュー (チェッカーボード)',
+    label: '透明',
     mode: 'transparent',
     color: '#131722',
   },
   {
     id: 'room_env_bg',
-    label: '環境背景: RoomEnvironment 背景',
+    label: '室内',
     mode: 'room-env',
     color: '#131722',
   },
@@ -146,12 +146,12 @@ export const LIGHTING_SYSTEM_PRESETS = {
   pbr: [
     {
       id: 'pbr_room_default',
-      label: 'PBR 標準 (RoomEnvironment IBL + キー)',
+      label: '標準',
       config: { ...DEFAULT_SYSTEM_CONFIGS.pbr },
     },
     {
       id: 'pbr_studio_bright',
-      label: 'PBR ブライトスタジオ (強IBL)',
+      label: '明るい',
       config: {
         keyIntensity: 1.45,
         keyColor: '#fffaf2',
@@ -166,7 +166,7 @@ export const LIGHTING_SYSTEM_PRESETS = {
     },
     {
       id: 'pbr_dramatic',
-      label: 'PBR ドラマチック (強キー・弱IBL)',
+      label: '陰影を強く',
       config: {
         keyIntensity: 2.1,
         keyColor: '#ffe8cc',
@@ -181,7 +181,7 @@ export const LIGHTING_SYSTEM_PRESETS = {
     },
     {
       id: 'pbr_daylight',
-      label: 'PBR デイライト (屋外自然光)',
+      label: '屋外',
       config: {
         keyIntensity: 1.6,
         keyColor: '#fffdf5',
@@ -198,12 +198,12 @@ export const LIGHTING_SYSTEM_PRESETS = {
   mtoon: [
     {
       id: 'mtoon_default',
-      label: 'MToon 標準（既定: key=2.2）',
+      label: '標準',
       config: { ...DEFAULT_SYSTEM_CONFIGS.mtoon },
     },
     {
       id: 'mtoon_flat_check',
-      label: 'MToon フラット確認 (均等・陰控えめ)',
+      label: '平ら（陰は控えめ）',
       config: {
         keyIntensity: 1.75,
         keyColor: '#ffffff',
@@ -219,7 +219,7 @@ export const LIGHTING_SYSTEM_PRESETS = {
     },
     {
       id: 'mtoon_high_contrast',
-      label: 'MToon 陰影くっきり (斜光・トゥーン境界確認)',
+      label: '陰影をくっきり',
       config: {
         keyIntensity: 2.6,
         keyColor: '#fff9f0',
@@ -235,7 +235,7 @@ export const LIGHTING_SYSTEM_PRESETS = {
     },
     {
       id: 'mtoon_backlight',
-      label: 'MToon 逆光・リム確認',
+      label: '逆光',
       config: {
         keyIntensity: 2.3,
         keyColor: '#fff2e2',
@@ -253,12 +253,12 @@ export const LIGHTING_SYSTEM_PRESETS = {
   mmd: [
     {
       id: 'mmd_default',
-      label: 'MMD 標準（既定: key=0.85, IBL=OFF）',
+      label: '標準',
       config: { ...DEFAULT_SYSTEM_CONFIGS.mmd },
     },
     {
       id: 'mmd_soft',
-      label: 'MMD 柔らかめ (key=0.70, 白飛び防止)',
+      label: 'やわらかめ',
       config: {
         keyIntensity: 0.7,
         keyColor: '#ffffff',
@@ -268,7 +268,7 @@ export const LIGHTING_SYSTEM_PRESETS = {
     },
     {
       id: 'mmd_max_safe',
-      label: 'MMD 上限基準 (key=1.00, 想定光量上限)',
+      label: '明るめ',
       config: {
         keyIntensity: 1.0,
         keyColor: '#ffffff',
@@ -278,7 +278,7 @@ export const LIGHTING_SYSTEM_PRESETS = {
     },
     {
       id: 'mmd_side_check',
-      label: 'MMD 斜光・陰影チェック (key=0.85)',
+      label: '斜めから',
       config: {
         keyIntensity: 0.85,
         keyColor: '#fffaf5',

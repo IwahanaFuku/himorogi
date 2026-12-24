@@ -349,7 +349,7 @@ def _apply_single_material(
     deferred_keys: list[str] = []
     ordered_keys: list[str] = []
     for key in source_keys:
-        rule = rules.rules.get(key)
+        rule = rules.get_rule_for_shader(key, source_shader)
         if rule is not None and rule.target == "normalTextureScale":
             deferred_keys.append(key)
         else:
@@ -365,7 +365,7 @@ def _apply_single_material(
         if source_key in unmapped_by_source:
             continue
 
-        rule = rules.rules.get(source_key)
+        rule = rules.get_rule_for_shader(source_key, source_shader)
         if rule is None:
             continue
 
@@ -465,10 +465,14 @@ def _apply_single_material(
         elif handled_extra_keys:
             del extras["properties"]
 
+    matched_variant = rules.match_variant(source_shader)
     mat_report: dict[str, Any] = {
         "index": index,
         "name": material.get("name"),
         "source_shader": source_shader,
+        "matched_shader_variant": (
+            matched_variant.shader if matched_variant is not None else None
+        ),
         "target_shader": rules.target_shader,
         "changes": changes,
         "unmapped": reported_unmapped,
@@ -504,7 +508,6 @@ def apply_rules_to_gltf(
         )
 
     converted_gltf: dict[str, Any] = copy.deepcopy(gltf)
-    target_source_norm = rules.source_shader.strip().lower()
     ext_name = _extension_name(rules)
 
     material_reports: list[dict[str, Any]] = []
@@ -513,7 +516,7 @@ def apply_rules_to_gltf(
 
     for idx, mat in enumerate(converted_gltf["materials"]):
         shader = _extract_material_shader(mat)
-        if shader is None or shader.lower() != target_source_norm:
+        if shader is None or not rules.matches_shader(shader):
             reason = (
                 "no_shader_specified" if shader is None else "shader_not_matched"
             )
