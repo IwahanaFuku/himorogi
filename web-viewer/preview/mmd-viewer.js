@@ -34,7 +34,8 @@ import {
 import { bindMotionToPmx } from './motion-loader.js';
 
 const MMD_TO_METER_SCALE = 0.08;
-const AMMO_WASM_JS_URL = 'https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/libs/ammo.wasm.js';
+// three は 0.185.0 から ammo.wasm を同梱しなくなったので、同梱されている最後の版に固定する。
+const AMMO_WASM_JS_URL = 'https://cdn.jsdelivr.net/npm/three@0.184.0/examples/jsm/libs/ammo.wasm.js';
 const DEG2RAD = Math.PI / 180;
 const _tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 const _tmpQuat = new THREE.Quaternion();
