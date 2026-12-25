@@ -1,10 +1,10 @@
 /**
- * Himorogi Web Viewer — PMX SDEF -> BDEF2 Display-Only Interim Preprocessor (Phase 1).
+ * Himorogi Web Viewer — PMX SDEF inspection and SDEF -> BDEF2 fallback (display only).
  *
- * SPEC.md requirement:
- *   three-mmd 0.1.4 exhibits mesh breakage on SDEF vertices. As a Phase 1 interim
- *   measure (pending upstream/fork SDEF matrix sampling fix), convert SDEF (type 3)
- *   vertices to BDEF2 (type 1) on a DISPLAY COPY ONLY:
+ * SDEF is normally drawn as it is, by the vendored three-mmd build (see mmd-viewer.js);
+ * then this module only counts the vertices ({ convert: false }).
+ * The fallback (?sdef=approx, or a device that cannot draw the real one) converts SDEF
+ * (type 3) vertices to BDEF2 (type 1) on a DISPLAY COPY ONLY:
  *     - Preserve bone index pair (bone0, bone1) and weight0
  *     - Drop SDEF C / R0 / R1 vectors (36 bytes per SDEF vertex)
  *     - NEVER mutate the caller's original Uint8Array / File
@@ -22,6 +22,7 @@ function isValidIndexSize(n) {
  * Inspect and optionally convert SDEF vertices to BDEF2 in a new display-only Uint8Array copy.
  *
  * @param {Uint8Array | ArrayBuffer} rawInput
+ * @param {{ convert?: boolean }} [options] convert: false counts the vertices and leaves SDEF as it is
  * @returns {{
  *   bytes: Uint8Array,
  *   isPmx: boolean,
@@ -34,7 +35,7 @@ function isValidIndexSize(n) {
  *   note: string,
  * }}
  */
-export function preprocessPmxSdefToBdef2(rawInput) {
+export function preprocessPmxSdefToBdef2(rawInput, { convert = true } = {}) {
   const src = rawInput instanceof Uint8Array
     ? rawInput
     : new Uint8Array(rawInput);
@@ -157,6 +158,16 @@ export function preprocessPmxSdefToBdef2(rawInput) {
     });
   }
 
+  if (!convert) {
+    return makeUnchanged(`SDEF ${sdefCount.toLocaleString()} 頂点 / 全 ${vertexCount.toLocaleString()} 頂点を、そのまま SDEF で表示します。`, {
+      isPmx: true,
+      version,
+      sdefVertexCount: sdefCount,
+      totalVertexCount: vertexCount,
+      deformCounts,
+    });
+  }
+
   // Pass 2: build display-only copy with SDEF (3) rewritten to BDEF2 (1), dropping C/R0/R1 (36B)
   const bytesRemoved = sdefCount * SDEF_EXTRA_BYTES;
   const out = new Uint8Array(src.byteLength - bytesRemoved);
@@ -215,6 +226,6 @@ export function preprocessPmxSdefToBdef2(rawInput) {
     totalVertexCount: vertexCount,
     deformCounts,
     bytesRemoved,
-    note: `中間措置（表示専用コピー）: SDEF ${sdefCount.toLocaleString()} 頂点 / 全 ${vertexCount.toLocaleString()} 頂点を BDEF2 へ近似変換（ボーン対・ウェイト保持、C/R0/R1 除去、原ファイル未変更）。`,
+    note: `近似表示（表示専用コピー）: SDEF ${sdefCount.toLocaleString()} 頂点 / 全 ${vertexCount.toLocaleString()} 頂点を BDEF2 へ近似変換（ボーン対・ウェイト保持、C/R0/R1 除去、原ファイル未変更）。`,
   };
 }

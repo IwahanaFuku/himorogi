@@ -89,6 +89,8 @@ const el = {
 
 const pageParams = new URLSearchParams(window.location.search);
 const forceWebGL = pageParams.get('forceWebGL') === '1';
+// ?sdef=approx shows PMX SDEF with the older BDEF2 approximation
+const approximateSdef = pageParams.get('sdef') === 'approx';
 
 let comparison = null;
 let presetsConfig = null;
@@ -437,7 +439,7 @@ async function handlePmxIntake(pkg) {
     return;
   }
 
-  // Gate passed ("可") -> proceed to load PMX with SDEF display-only copy & PMX dedicated lighting!
+  // Gate passed ("可") -> proceed to load PMX from a display-only copy with PMX dedicated lighting!
   activePackage = pkg;
   updateConvertButtonState();
   setStatus(
@@ -857,6 +859,7 @@ async function bootstrap() {
       diagnosticsHudEl: el.rightDiagHud,
     },
     forceWebGL,
+    approximateSdef,
     onFrameTick: (frames) => {
       el.badgeFrames.textContent = `render frames: ${frames}`;
     },

@@ -19,9 +19,9 @@ import {
 } from './pose-motion-presets.js';
 
 export class ComparisonController {
-  constructor({ leftConfig, rightConfig, forceWebGL = false, onFrameTick = null, onSyncTick = null }) {
-    this.leftPane = new ViewportPane({ ...leftConfig, paneId: 'left', forceWebGL });
-    this.rightPane = new ViewportPane({ ...rightConfig, paneId: 'right', forceWebGL });
+  constructor({ leftConfig, rightConfig, forceWebGL = false, approximateSdef = false, onFrameTick = null, onSyncTick = null }) {
+    this.leftPane = new ViewportPane({ ...leftConfig, paneId: 'left', forceWebGL, approximateSdef });
+    this.rightPane = new ViewportPane({ ...rightConfig, paneId: 'right', forceWebGL, approximateSdef });
 
     this.cameraLinked = true;
     this.isSyncingCamera = false;
