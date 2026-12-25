@@ -1,12 +1,17 @@
 /**
- * Himorogi Web Viewer — PMX Viewer Session (@takahirox/three-mmd@0.1.4, isolated).
+ * Himorogi Web Viewer — PMX Viewer Session (three-mmd 0.1.4 with the SDEF fix, isolated).
+ *
+ * The loader and the motion/physics helper both come from vendor/three-mmd-305c918-1
+ * (import map in index.html); they must always be the same build.
  *
  * Mandatory Phase 1 requirements preserved verbatim:
  *   1. Display-complete judgement: NEVER resolves ready until THREE.LoadingManager
  *      onLoad completes (all textures including large PNGs arrived & decoded).
  *      NEVER forces unarrived materials opaque.
- *   2. PMX SDEF interim measure: converts SDEF -> BDEF2 on a DISPLAY-ONLY COPY
- *      (never modifies the original file) and reports exact counts to the UI.
+ *   2. PMX SDEF is drawn as SDEF. The older SDEF -> BDEF2 approximation stays as a
+ *      fallback on a DISPLAY-ONLY COPY (never modifies the original file). It is used
+ *      for ?sdef=approx, when the loaded three-mmd build lacks the fix, or when the
+ *      first draw fails on the device (viewport-pane.js). The UI says when it is used.
  *   3. PMX physics OFF by default + toggleable with explicit warning (MMDPhysics /
  *      Ammo.js is not fetched or imported while OFF).
  *
@@ -43,6 +48,19 @@ async function loadMmdLoaderModule() {
     cachedMmdLoaderPromise = import('@takahirox/three-mmd/loaders/MMDLoader.js');
   }
   return cachedMmdLoaderPromise;
+}
+
+/**
+ * The original 0.1.4 tears SDEF models apart in this viewer (see vendor/). A page
+ * cached from before the fix can still map to it, so look at the build itself.
+ */
+async function hasFixedSdefBuild() {
+  try {
+    const mod = await import('@takahirox/three-mmd/skinning/MMDSdef.js');
+    return typeof mod.resolveBoneMatrices === 'function';
+  } catch {
+    return false;
+  }
 }
 
 async function loadMmdHelperAndAmmo() {
@@ -128,7 +146,12 @@ async function waitForTextureImagesDecoded(mesh) {
 }
 
 export class MmdViewerSession {
-  constructor() {
+  /**
+   * @param {{ sdefFallbackReason?: null | 'requested' | 'draw-failed' }} [options]
+   *   When set, SDEF is approximated with BDEF2 instead of being drawn as it is.
+   */
+  constructor({ sdefFallbackReason = null } = {}) {
+    this.sdefFallbackReason = sdefFallbackReason;
     this.kind = 'pmx';
     this.mesh = null;
     this.rootGroup = new THREE.Group();
@@ -161,7 +184,7 @@ export class MmdViewerSession {
   /**
    * Load a PMX IntakePackage (either CDN with resourceBaseUrl, or local folder/ZIP/single).
    *
-   * Applies display-only SDEF -> BDEF2 copy preprocessing and waits strictly until
+   * Works on a display-only copy (SDEF kept, or BDEF2 in the fallback) and waits strictly until
    * THREE.LoadingManager onLoad fires (all textures arrived) before resolving.
    */
   async loadFromPackage(pkg, onLoadingProgress) {
@@ -171,15 +194,18 @@ export class MmdViewerSession {
       throw new Error('PMX ファイルのバイトデータが見つかりません。');
     }
 
-    // 1. Interim SDEF -> BDEF2 conversion on a DISPLAY-ONLY COPY (original bytes untouched!)
+    // 1. DISPLAY-ONLY COPY (original bytes untouched!): SDEF as it is, or BDEF2 in the fallback
     if (onLoadingProgress) {
       onLoadingProgress({ phase: 'sdef-preprocess', itemsLoaded: 0, itemsTotal: 0, percent: 0 });
     }
-    const sdefResult = preprocessPmxSdefToBdef2(pmxEntry.bytes);
+    const fallbackReason =
+      this.sdefFallbackReason || ((await hasFixedSdefBuild()) ? null : 'old-build');
+    const sdefResult = preprocessPmxSdefToBdef2(pmxEntry.bytes, { convert: fallbackReason !== null });
     this.sdefInfo = {
       isPmx: sdefResult.isPmx,
       version: sdefResult.version,
       converted: sdefResult.converted,
+      fallbackReason: sdefResult.converted ? fallbackReason : null,
       sdefVertexCount: sdefResult.sdefVertexCount,
       totalVertexCount: sdefResult.totalVertexCount,
       deformCounts: sdefResult.deformCounts,

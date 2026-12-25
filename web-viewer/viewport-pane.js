@@ -7,7 +7,7 @@
  *  - Strict Display-Complete state machine ('idle' | 'loading' | 'ready' | 'error'):
  *      Never displays "表示完了 / OK" until ALL resources including textures
  *      have arrived (LoadingManager completion) and at least one frame renders.
- *  - Prominent UI banners for loading state and PMX SDEF interim approximation.
+ *  - Prominent UI banners for loading state and for PMX models shown with the SDEF approximation.
  */
 
 import * as THREE from 'three';
@@ -25,8 +25,14 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const SDEF_FALLBACK_NOTES = {
+  requested: 'URL の sdef=approx による指定です。',
+  'old-build': '表示の部品が古いためです。ページを再読み込みすると直ることがあります。',
+  'draw-failed': 'この端末では本来の変形を描けなかったためです。',
+};
+
 export class ViewportPane {
-  constructor({ paneId, title, hostEl, overlayEl, stateBadgeEl, sdefBannerEl, loadingBannerEl, diagnosticsHudEl = null, forceWebGL = false }) {
+  constructor({ paneId, title, hostEl, overlayEl, stateBadgeEl, sdefBannerEl, loadingBannerEl, diagnosticsHudEl = null, forceWebGL = false, approximateSdef = false }) {
     this.paneId = paneId;
     this.title = title;
     this.hostEl = hostEl;
@@ -36,6 +42,7 @@ export class ViewportPane {
     this.loadingBannerEl = loadingBannerEl;
     this.diagnosticsHudEl = diagnosticsHudEl;
     this.forceWebGL = forceWebGL;
+    this.approximateSdef = approximateSdef;
 
     this.scene = null;
     this.camera = null;
@@ -192,7 +199,7 @@ export class ViewportPane {
       this.sdefBannerEl.hidden = false;
       this.sdefBannerEl.innerHTML =
         '関節まわりの変形は、近い形で表示しています。' +
-        `<span class="expert-only">SDEF ${sdefInfo.sdefVertexCount.toLocaleString()} / ${sdefInfo.totalVertexCount.toLocaleString()} 頂点を BDEF2 で近似。元のファイルは変えていません。</span>`;
+        `<span class="expert-only">SDEF ${sdefInfo.sdefVertexCount.toLocaleString()} / ${sdefInfo.totalVertexCount.toLocaleString()} 頂点を BDEF2 で近似。${SDEF_FALLBACK_NOTES[sdefInfo.fallbackReason] || ''}元のファイルは変えていません。</span>`;
     } else {
       this.sdefBannerEl.hidden = true;
       this.sdefBannerEl.textContent = '';
@@ -313,12 +320,38 @@ export class ViewportPane {
     }
   }
 
-  async loadPmxPackage(pkg, { physicsEnabled = false, frameCamera = true } = {}) {
+  /**
+   * Draw once and report whether the device rejected it (WebGL2: shader link error,
+   * WebGPU: validation error). Resolves to null, or to the error text.
+   */
+  async _renderAndCatchDeviceError() {
+    const { debug, backend } = this.renderer;
+    const device = backend?.isWebGPUBackend ? backend.device : null;
+    const previousHandler = debug.onShaderError;
+    let failure = null;
+    let scope = null;
+    debug.onShaderError = (gl, program) => {
+      failure = gl.getProgramInfoLog(program) || 'shader link error';
+    };
+    device?.pushErrorScope('validation');
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } finally {
+      debug.onShaderError = previousHandler;
+      scope = device?.popErrorScope().catch(() => null);
+    }
+    const gpuError = await scope;
+    return failure || gpuError?.message || null;
+  }
+
+  async loadPmxPackage(pkg, { physicsEnabled = false, frameCamera = true, sdefFallbackReason = null } = {}) {
     const token = ++this.loadToken;
     this._updateSdefBanner(null);
     this._setDisplayState('loading', '読み込み中');
 
-    const nextSession = new MmdViewerSession();
+    const nextSession = new MmdViewerSession({
+      sdefFallbackReason: sdefFallbackReason || (this.approximateSdef ? 'requested' : null),
+    });
     try {
       const info = await nextSession.loadFromPackage(pkg, (prog) => {
         if (token !== this.loadToken) return;
@@ -340,6 +373,16 @@ export class ViewportPane {
       this.sessionInfo = info;
       this.scene.add(nextSession.rootGroup);
       this.lighting.setModelMaterialProfile(nextSession.getMaterialSystemProfile(), null);
+
+      // Real SDEF needs a heavier shader. If the device rejects it, load again with the approximation.
+      if (info.sdefInfo.sdefVertexCount > 0 && !info.sdefInfo.converted) {
+        const drawError = await this._renderAndCatchDeviceError();
+        if (token !== this.loadToken) return null;
+        if (drawError) {
+          console.warn('SDEF をそのまま描けなかったため、近い形の表示に切り替えます。', drawError);
+          return await this.loadPmxPackage(pkg, { physicsEnabled, frameCamera, sdefFallbackReason: 'draw-failed' });
+        }
+      }
 
       if (physicsEnabled) {
         const physRes = await nextSession.setPhysicsEnabled(true);

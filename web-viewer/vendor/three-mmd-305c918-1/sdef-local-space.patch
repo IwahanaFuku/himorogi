@@ -1,0 +1,46 @@
+diff --git a/src/skinning/MMDSdef.ts b/src/skinning/MMDSdef.ts
+index 69dd106..f745a6a 100644
+--- a/src/skinning/MMDSdef.ts
++++ b/src/skinning/MMDSdef.ts
+@@ -2,7 +2,7 @@ import type { Skeleton, SkinnedMesh, Texture } from 'three';
+ import type { Node, NodeBuilder, NodeMaterial } from 'three/webgpu';
+ import * as TSL from 'three/tsl';
+ import {
+-	Fn, If, OnObjectUpdate, acos, attribute, float, int, ivec2, mat3, mat4,
++	Fn, If, OnObjectUpdate, acos, attribute, float, int, ivec2, mat4,
+ 	materialReference, mix, morphReference, normalLocal, positionLocal, reference,
+ 	referenceBuffer, sin, subBuild, tangentLocal, texture, textureSize, vec4
+ } from 'three/tsl';
+@@ -181,22 +181,23 @@ const mmdSkinning = Fn( ( builder ) => {
+ 
+ 	If( attribute( 'mmdSkinningType', 'float' ).equal( 3 ), () => {
+ 
+-		const m0 = matrices.element( index.x ).toVar();
+-		const m1 = matrices.element( index.y ).toVar();
+-		const c = bind.mul( vec4( attribute( 'mmdSdefC', 'vec3' ), 1 ) ).xyz.toVar();
+-		const r0 = bind.mul( vec4( attribute( 'mmdSdefR0', 'vec3' ), 1 ) ).xyz;
+-		const r1 = bind.mul( vec4( attribute( 'mmdSdefR1', 'vec3' ), 1 ) ).xyz;
++		// Work in the mesh's own space. The bone matrices also carry the scale of the mesh's
++		// parents, which rotationQuaternion() drops: a scaled parent would tear the mesh apart.
++		const m0 = inverse.mul( matrices.element( index.x ) ).mul( bind ).toVar();
++		const m1 = inverse.mul( matrices.element( index.y ) ).mul( bind ).toVar();
++		const c = attribute( 'mmdSdefC', 'vec3' ).toVar();
++		const r0 = attribute( 'mmdSdefR0', 'vec3' );
++		const r1 = attribute( 'mmdSdefR1', 'vec3' );
+ 		const rw = r0.mul( weight.x ).add( r1.mul( weight.y ) ).toVar();
+ 		const cr0 = c.add( r0.sub( rw ).mul( 0.5 ) );
+ 		const cr1 = c.add( r1.sub( rw ).mul( 0.5 ) );
+ 		const q = slerp( rotationQuaternion( m0 ), rotationQuaternion( m1 ), weight.y ).toVar();
+ 		const offset = m0.mul( vec4( cr0, 1 ) ).xyz.mul( weight.x ).add( m1.mul( vec4( cr1, 1 ) ).xyz.mul( weight.y ) );
+-		const p = rotate( q, bind.mul( vec4( positionLocal, 1 ) ).xyz.sub( c ) ).add( offset );
+-		positionLocal.assign( inverse.mul( vec4( p, 1 ) ).xyz );
++		positionLocal.assign( rotate( q, positionLocal.sub( c ) ).add( offset ) );
+ 		if ( builder.geometry.hasAttribute( 'normal' ) ) {
+ 
+-			normalLocal.assign( mat3( inverse ).mul( rotate( q, mat3( bind ).mul( normalLocal ) ) ) );
+-			if ( builder.geometry.hasAttribute( 'tangent' ) ) tangentLocal.assign( mat3( inverse ).mul( rotate( q, mat3( bind ).mul( tangentLocal ) ) ) );
++			normalLocal.assign( rotate( q, normalLocal ) );
++			if ( builder.geometry.hasAttribute( 'tangent' ) ) tangentLocal.assign( rotate( q, tangentLocal ) );
+ 
+ 		}
+ 
