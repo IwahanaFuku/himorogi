@@ -36,6 +36,7 @@ import { bindMotionToPmx } from './motion-loader.js';
 const MMD_TO_METER_SCALE = 0.08;
 // three は 0.185.0 から ammo.wasm を同梱しなくなったので、同梱されている最後の版に固定する。
 const AMMO_WASM_JS_URL = 'https://cdn.jsdelivr.net/npm/three@0.184.0/examples/jsm/libs/ammo.wasm.js';
+const PHYSICS_ROOT_EASE_RATE = 10; // 1/s
 const DEG2RAD = Math.PI / 180;
 const _tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 const _tmpQuat = new THREE.Quaternion();
@@ -162,6 +163,9 @@ export class MmdViewerSession {
     this.physicsActive = false;
     this.physicsStatusNote = 'OFF（既定）';
     this.helper = null;
+    this.physicsResetPending = false;
+    this.physicsRoot = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+    this.lastClipTime = 0;
     this.sdefInfo = null;
 
     // Phase 3 skeleton/morph & clip playback state
@@ -706,6 +710,42 @@ export class MmdViewerSession {
   }
 
   /**
+   * Run `fn` with the mesh in MMD units (scale 1), then put it back under the 0.08 wrapper.
+   * three-mmd converts the scale only in MMDPhysics.update(). Outside it, reset() (also called by
+   * helper.add()) starts the bodies squeezed to 8% of their distances, so the joints throw them
+   * apart, and the last step of helper.update() puts the bones about 10 m away from their bodies.
+   * The wrapper's own movement (sway, push)
+   * is passed on too, eased because it can jump within one frame and that also breaks the joints.
+   * `ease` is how much of the remaining way to take now (1 = all).
+   */
+  _inMmdUnits(ease, fn) {
+    const { mesh, physicsRoot } = this;
+    physicsRoot.position.lerp(this.rootGroup.position, ease);
+    physicsRoot.quaternion.slerp(this.rootGroup.quaternion, ease);
+    const { parent } = mesh;
+    const position = mesh.position.clone();
+    const quaternion = mesh.quaternion.clone();
+    const scale = mesh.scale.clone();
+    mesh.parent = null;
+    mesh.position
+      .copy(position)
+      .applyQuaternion(physicsRoot.quaternion)
+      .addScaledVector(physicsRoot.position, 1 / MMD_TO_METER_SCALE);
+    mesh.quaternion.copy(physicsRoot.quaternion).multiply(quaternion);
+    mesh.scale.set(1, 1, 1);
+    try {
+      mesh.updateMatrixWorld(true);
+      return fn();
+    } finally {
+      mesh.parent = parent;
+      mesh.position.copy(position);
+      mesh.quaternion.copy(quaternion);
+      mesh.scale.copy(scale);
+      mesh.updateMatrixWorld(true);
+    }
+  }
+
+  /**
    * Toggle PMX physics ON/OFF (default is OFF).
    * Lazily initializes MMDAnimationHelper + Ammo.js only when explicitly turned ON.
    */
@@ -718,6 +758,9 @@ export class MmdViewerSession {
         } catch {
           // Ignore teardown error
         }
+        // The next update puts the bones moved by physics back to the current pose.
+        this.hasManualPoseApplied = true;
+        this.lastPoseVersion = -1;
       }
       this.helper = null;
       this.physicsActive = false;
@@ -734,7 +777,13 @@ export class MmdViewerSession {
     try {
       const { MMDAnimationHelper } = await loadMmdHelperAndAmmo();
       const helper = new MMDAnimationHelper({ afterglow: 2.0 });
-      helper.add(this.mesh, { physics: true });
+      this._inMmdUnits(1, () => helper.add(this.mesh, { physics: true }));
+      helper.onBeforePhysics = (mesh) => {
+        if (!this.physicsResetPending) return;
+        this.physicsResetPending = false;
+        helper.objects.get(mesh)?.physics?.reset();
+      };
+      this.physicsResetPending = false;
       this.helper = helper;
       this.physicsActive = true;
       this.physicsStatusNote = 'ON（Ammo.js 物理演算有効・実験的）';
@@ -758,6 +807,10 @@ export class MmdViewerSession {
     const exprChanged =
       (syncState?.expressionVersion ?? 0) !== this.lastExpressionVersion ||
       Boolean(syncState?.expressionDirty);
+    // The pose jumps on a seek, a clip loop or a mode change: restart the hanging parts from there.
+    const clipTime = mode === 'clip' ? Number(syncState?.currentTime || 0) : 0;
+    if (seekChanged || mode !== this.lastMode || clipTime < this.lastClipTime) this.physicsResetPending = true;
+    this.lastClipTime = clipTime;
 
     if (!playing) {
       const swayElapsedPaused = syncState ? Number(syncState.swayElapsed || 0) : 0;
@@ -815,7 +868,9 @@ export class MmdViewerSession {
 
     if (this.physicsActive && this.helper) {
       try {
-        this.helper.update(Math.min(dt * speed, 0.05));
+        const physicsDt = Math.min(dt * speed, 0.05);
+        const ease = this.physicsResetPending ? 1 : 1 - Math.exp(-PHYSICS_ROOT_EASE_RATE * physicsDt);
+        this._inMmdUnits(ease, () => this.helper.update(physicsDt));
       } catch {
         this.physicsActive = false;
         this.physicsStatusNote = '実行時エラーのため物理演算を自動停止（OFF）';
